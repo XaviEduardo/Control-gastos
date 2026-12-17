@@ -61,7 +61,7 @@ export function openPriceForm({ existing, defaultProductId, onSaved } = {}) {
     <div class="form-row">
       <div>
         <label for="${formId}-quantity">Cantidad (presentación)</label>
-        <input type="number" id="${formId}-quantity" name="quantity" min="0" step="0.01" required value="${existing?.quantity ?? 1}">
+        <input type="number" inputmode="decimal" id="${formId}-quantity" name="quantity" min="0" step="0.01" required value="${existing?.quantity ?? 1}">
       </div>
       <div>
         <label for="${formId}-unit">Unidad</label>
@@ -71,7 +71,7 @@ export function openPriceForm({ existing, defaultProductId, onSaved } = {}) {
     <div class="form-row">
       <div>
         <label for="${formId}-price">Precio</label>
-        <input type="number" id="${formId}-price" name="price" min="0" step="0.01" required value="${existing?.price ?? ''}">
+        <input type="number" inputmode="decimal" id="${formId}-price" name="price" min="0" step="0.01" required value="${existing?.price ?? ''}">
       </div>
       <div>
         <label for="${formId}-date">Fecha</label>

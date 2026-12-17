@@ -345,7 +345,7 @@ export function renderGroceryProductsModule(container) {
       <div class="form-row">
         <div>
           <label for="${formId}-amount">Presentación (opcional)</label>
-          <input type="number" id="${formId}-amount" name="presentationAmount" min="0" step="0.01" value="${existing?.presentationAmount ?? ''}" placeholder="Ej. 1.5">
+          <input type="number" inputmode="decimal" id="${formId}-amount" name="presentationAmount" min="0" step="0.01" value="${existing?.presentationAmount ?? ''}" placeholder="Ej. 1.5">
         </div>
         <div>
           <label for="${formId}-presentation-unit">Unidad de presentación</label>

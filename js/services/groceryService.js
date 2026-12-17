@@ -4,6 +4,7 @@
 
 import State from '../core/state.js';
 import ProductVariantRepository from '../modules/grocery/product-variant.repository.js';
+import { roundMoney } from '../core/currency.js';
 
 export function itemsForList(listId) {
   return State.getCollection('groceryListItems').filter((item) => item.groceryListId === listId);
@@ -17,15 +18,15 @@ function effectivePrice(item) {
 }
 
 export function itemEstimatedSubtotal(item) {
-  return (Number(item.quantity) || 0) * (Number(item.estimatedPrice) || 0);
+  return roundMoney((Number(item.quantity) || 0) * (Number(item.estimatedPrice) || 0));
 }
 
 export function itemRealSubtotal(item) {
-  return (Number(item.quantity) || 0) * (Number(item.actualPrice) || 0);
+  return roundMoney((Number(item.quantity) || 0) * (Number(item.actualPrice) || 0));
 }
 
 export function itemEffectiveSubtotal(item) {
-  return (Number(item.quantity) || 0) * effectivePrice(item);
+  return roundMoney((Number(item.quantity) || 0) * effectivePrice(item));
 }
 
 /** Sucursal "efectiva" de un item, en orden de prioridad (V2-3 + V2-6):
@@ -83,9 +84,9 @@ export function categoryTotals(listId) {
 
   items.forEach((item) => {
     const prev = totals.get(item.categoryId) || { estimated: 0, real: 0, effective: 0, count: 0 };
-    prev.estimated += itemEstimatedSubtotal(item);
-    prev.real += itemRealSubtotal(item);
-    prev.effective += itemEffectiveSubtotal(item);
+    prev.estimated = roundMoney(prev.estimated + itemEstimatedSubtotal(item));
+    prev.real = roundMoney(prev.real + itemRealSubtotal(item));
+    prev.effective = roundMoney(prev.effective + itemEffectiveSubtotal(item));
     prev.count += 1;
     totals.set(item.categoryId, prev);
   });
@@ -97,10 +98,10 @@ export function categoryTotals(listId) {
 
 export function listTotals(list) {
   const items = itemsForList(list.id);
-  const estimated = items.reduce((sum, item) => sum + itemEstimatedSubtotal(item), 0);
-  const real = items.reduce((sum, item) => sum + itemRealSubtotal(item), 0);
+  const estimated = roundMoney(items.reduce((sum, item) => sum + itemEstimatedSubtotal(item), 0));
+  const real = roundMoney(items.reduce((sum, item) => sum + itemRealSubtotal(item), 0));
   const budget = list.budget !== null && list.budget !== undefined ? Number(list.budget) : null;
-  const difference = budget !== null ? budget - real : null;
+  const difference = budget !== null ? roundMoney(budget - real) : null;
 
   return {
     estimated,

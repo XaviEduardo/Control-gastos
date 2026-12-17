@@ -11,37 +11,32 @@ function getById(id) {
   return list().find((item) => item.id === id);
 }
 
-function create(data) {
-  const now = new Date().toISOString();
-  const income = {
-    id: generateId(),
+function buildFields(data) {
+  return {
     description: data.description.trim(),
     incomeTypeId: data.incomeTypeId,
     amount: Number(data.amount),
     date: data.date,
     frequency: data.frequency || 'once',
     customRule: data.frequency === 'custom' ? { intervalDays: Number(data.intervalDays) || 30 } : undefined,
+    // Último día (inclusive) de una serie recurrente; sin sentido para 'once'.
+    endDate: data.endDate && (data.frequency || 'once') !== 'once' ? data.endDate : undefined,
     notes: (data.notes || '').trim(),
-    createdAt: now,
-    updatedAt: now,
   };
+}
+
+function create(data) {
+  const now = new Date().toISOString();
+  const income = { id: generateId(), ...buildFields(data), createdAt: now, updatedAt: now };
   State.setCollection(COLLECTION, [...list(), income]);
   return income;
 }
 
 function update(id, data) {
   const now = new Date().toISOString();
-  const items = list().map((item) => (item.id === id ? {
-    ...item,
-    description: data.description.trim(),
-    incomeTypeId: data.incomeTypeId,
-    amount: Number(data.amount),
-    date: data.date,
-    frequency: data.frequency || 'once',
-    customRule: data.frequency === 'custom' ? { intervalDays: Number(data.intervalDays) || 30 } : undefined,
-    notes: (data.notes || '').trim(),
-    updatedAt: now,
-  } : item));
+  const items = list().map((item) => (item.id === id
+    ? { ...item, ...buildFields(data), updatedAt: now }
+    : item));
   State.setCollection(COLLECTION, items);
   return getById(id);
 }

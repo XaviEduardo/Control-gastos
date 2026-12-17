@@ -10,6 +10,20 @@ export function getCurrency() {
   return currentCurrency;
 }
 
+/** Redondea un monto a centavos (2 decimales) con redondeo "half away from zero" simétrico:
+ * 1.005 -> 1.01, -1.005 -> -1.01, 0.1 + 0.2 -> 0.3. Se aplica a TOTALES de dinero mostrados o
+ * comparados (sumas de movimientos, subtotales de mandado); nunca a precios por unidad base. */
+export function roundMoney(n) {
+  const value = Number(n);
+  if (!Number.isFinite(value)) return 0;
+  const sign = value < 0 ? -1 : 1;
+  const abs = Math.abs(value);
+  // EPSILON escalado a la magnitud: compensa el error binario (1.005 se guarda como
+  // 1.00499999…) también en montos > 1, donde un EPSILON fijo ya no alcanza un ulp.
+  const rounded = sign * (Math.round((abs + Number.EPSILON * Math.max(1, abs)) * 100) / 100);
+  return rounded === 0 ? 0 : rounded;
+}
+
 export function formatMoney(amount, currency = currentCurrency) {
   const value = Number(amount) || 0;
   return new Intl.NumberFormat('es-MX', { style: 'currency', currency }).format(value);

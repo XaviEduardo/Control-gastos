@@ -150,7 +150,7 @@ function openTemplateForm({ existing, onChange } = {}) {
     <div class="form-row">
       <div>
         <label for="${formId}-amount">Cantidad sugerida (opcional)</label>
-        <input type="number" id="${formId}-amount" name="amount" min="0" step="0.01" value="${existing?.amount ?? ''}">
+        <input type="number" inputmode="decimal" id="${formId}-amount" name="amount" min="0" step="0.01" value="${existing?.amount ?? ''}">
       </div>
       <div data-income-category>
         <label for="${formId}-income-type">Tipo de ingreso</label>
@@ -176,11 +176,11 @@ function openTemplateForm({ existing, onChange } = {}) {
     <div class="form-row">
       <div data-custom-rule>
         <label for="${formId}-interval">Repetir cada (dias)</label>
-        <input type="number" id="${formId}-interval" name="intervalDays" min="1" value="${existing?.intervalDays || 30}">
+        <input type="number" inputmode="numeric" id="${formId}-interval" name="intervalDays" min="1" value="${existing?.intervalDays || 30}">
       </div>
       <div>
         <label for="${formId}-due-day">Dia mensual/pago (opcional)</label>
-        <input type="number" id="${formId}-due-day" name="dueDay" min="1" max="31" value="${existing?.dueDay || ''}">
+        <input type="number" inputmode="numeric" id="${formId}-due-day" name="dueDay" min="1" max="31" value="${existing?.dueDay || ''}">
       </div>
     </div>
     <div data-expense-extra>

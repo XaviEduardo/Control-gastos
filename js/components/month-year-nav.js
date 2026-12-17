@@ -51,7 +51,7 @@ export function renderMonthYearNav({ month, year, onChange }) {
     <label for="month-${uid}">Mes</label>
     <select id="month-${uid}">${MONTH_NAMES.map((name, i) => `<option value="${i}">${name}</option>`).join('')}</select>
     <label for="year-${uid}">Año</label>
-    <input type="number" id="year-${uid}" step="1">
+    <input type="number" inputmode="numeric" id="year-${uid}" step="1">
   `;
   const monthSelect = jump.querySelector(`#month-${uid}`);
   const yearInput = jump.querySelector(`#year-${uid}`);

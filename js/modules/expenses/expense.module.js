@@ -15,6 +15,7 @@ import { isRequired, isPositiveNumber, isValidDate, validate, escapeHtml } from 
 import { FREQUENCY_OPTIONS, frequencyLabel } from '../../services/recurrenceService.js';
 import { totalExpenses, expensesByCategory, previousPeriod } from '../../services/financeService.js';
 import MovementTemplateRepository from '../shared/movement-template.repository.js';
+import { saveMovementWithHistory } from '../shared/amount-change-dialog.js';
 import { templateToMovementPayload } from '../../services/movementTemplateService.js';
 
 const categoryRepo = createCategoryRepository('expenseCategories');
@@ -255,7 +256,7 @@ export function renderExpenseModule(container) {
       <div class="form-row">
         <div>
           <label for="${formId}-amount">Cantidad</label>
-          <input type="number" id="${formId}-amount" name="amount" min="0" step="0.01" required value="${existing?.amount ?? ''}">
+          <input type="number" inputmode="decimal" id="${formId}-amount" name="amount" min="0" step="0.01" required value="${existing?.amount ?? ''}">
         </div>
         <div>
           <label for="${formId}-date">Fecha</label>
@@ -272,11 +273,15 @@ export function renderExpenseModule(container) {
       </div>
       <div data-custom-rule class="${existing?.frequency === 'custom' ? '' : 'hidden'}">
         <label for="${formId}-interval">Repetir cada (días)</label>
-        <input type="number" id="${formId}-interval" name="intervalDays" min="1" value="${existing?.customRule?.intervalDays || 30}">
+        <input type="number" inputmode="numeric" id="${formId}-interval" name="intervalDays" min="1" value="${existing?.customRule?.intervalDays || 30}">
+      </div>
+      <div data-end-date class="${!existing?.frequency || existing.frequency === 'once' ? 'hidden' : ''}">
+        <label for="${formId}-endDate">Termina el (opcional)</label>
+        <input type="date" id="${formId}-endDate" name="endDate" value="${escapeHtml(existing?.endDate || '')}">
       </div>
       <div>
         <label for="${formId}-dueDay">Día esperado de pago (opcional, 1-31)</label>
-        <input type="number" id="${formId}-dueDay" name="dueDay" min="1" max="31" value="${existing?.dueDay || ''}">
+        <input type="number" inputmode="numeric" id="${formId}-dueDay" name="dueDay" min="1" max="31" value="${existing?.dueDay || ''}">
       </div>
       <div>
         <label for="${formId}-paymentMethod">Método de pago (opcional)</label>
@@ -304,9 +309,12 @@ export function renderExpenseModule(container) {
     freqSelect.innerHTML = FREQUENCY_OPTIONS.map((f) => `<option value="${f.value}">${f.label}</option>`).join('');
     freqSelect.value = existing?.frequency || 'once';
     const customRuleField = form.querySelector('[data-custom-rule]');
-    freqSelect.addEventListener('change', () => {
+    const endDateField = form.querySelector('[data-end-date]');
+    const syncFrequencyFields = () => {
       customRuleField.classList.toggle('hidden', freqSelect.value !== 'custom');
-    });
+      endDateField.classList.toggle('hidden', freqSelect.value === 'once');
+    };
+    freqSelect.addEventListener('change', syncFrequencyFields);
 
     if (!existing) {
       const templateSelect = form.querySelector(`#${formId}-template`);
@@ -328,7 +336,7 @@ export function renderExpenseModule(container) {
           form.querySelector(`#${formId}-dueDay`).value = payload.dueDay || '';
           form.querySelector(`#${formId}-paymentMethod`).value = payload.paymentMethod || '';
           form.querySelector(`#${formId}-notes`).value = payload.notes || '';
-          customRuleField.classList.toggle('hidden', freqSelect.value !== 'custom');
+          syncFrequencyFields();
         });
       } else {
         form.querySelector('[data-template-picker]')?.classList.add('hidden');
@@ -347,10 +355,11 @@ export function renderExpenseModule(container) {
     saveBtn.textContent = existing ? 'Guardar cambios' : 'Agregar gasto';
     footer.append(cancelBtn, saveBtn);
 
-    const modal = openModal({ title: existing ? 'Editar gasto' : 'Agregar gasto', content: form, footer });
+    const openFormModal = () => openModal({ title: existing ? 'Editar gasto' : 'Agregar gasto', content: form, footer });
+    let modal = openFormModal();
     cancelBtn.addEventListener('click', () => modal.close());
 
-    form.addEventListener('submit', (event) => {
+    form.addEventListener('submit', async (event) => {
       event.preventDefault();
       const data = new FormData(form);
       const payload = {
@@ -363,6 +372,7 @@ export function renderExpenseModule(container) {
         dueDay: data.get('dueDay'),
         paymentMethod: data.get('paymentMethod'),
         notes: data.get('notes'),
+        endDate: data.get('frequency') === 'once' ? '' : (data.get('endDate') || ''),
       };
 
       const dueDayNum = Number(payload.dueDay);
@@ -372,6 +382,7 @@ export function renderExpenseModule(container) {
         { valid: isValidDate(payload.date), message: 'La fecha no es válida.' },
         { valid: isRequired(payload.categoryId), message: 'Selecciona una categoría.' },
         { valid: !payload.dueDay || (Number.isInteger(dueDayNum) && dueDayNum >= 1 && dueDayNum <= 31), message: 'El día de pago debe ser un número entre 1 y 31.' },
+        { valid: !payload.endDate || (isValidDate(payload.endDate) && payload.endDate >= payload.date), message: 'La fecha de término debe ser igual o posterior a la fecha.' },
       ]);
 
       const errorEl = form.querySelector('.form-error');
@@ -382,12 +393,16 @@ export function renderExpenseModule(container) {
       }
       errorEl.classList.add('hidden');
 
-      if (existing) ExpenseRepository.update(existing.id, payload);
-      else ExpenseRepository.create(payload);
+      const result = await saveMovementWithHistory({ kind: 'expense', existing, payload });
+      if (result.status === 'cancelled') {
+        modal = openFormModal();
+        return;
+      }
 
       modal.close();
       render();
-      showToast(existing ? 'Gasto actualizado' : 'Gasto agregado');
+      if (result.status === 'split') showToast(`Nuevo monto aplicado desde el ${formatDateShort(result.startDate)}; el historial se conserva`);
+      else showToast(existing ? 'Gasto actualizado' : 'Gasto agregado');
     });
   }
 

@@ -108,7 +108,7 @@
   /* Calendario: el número del día NO se reduce (debe seguir siendo legible) — la
      simplificación de badges a puntos ya vive en el bloque <1024px de arriba, junto con el
      gap/padding de la celda. Aquí solo queda lo estrictamente <640px. */
-  .calendar-weekday { font-size: 0.7rem; }
+  .calendar-weekday { font-size: 0.75rem; }
 
   /* Formularios largos: casi pantalla completa (ver docs/ui-ux-audit.md sección G). El
      margen que deja .modal-overlay (var(--space-md), sin cambio) evita que quede pegado al

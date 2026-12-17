@@ -21,6 +21,8 @@ function buildFields(data) {
     frequency: data.frequency || 'once',
     customRule: data.frequency === 'custom' ? { intervalDays: Number(data.intervalDays) || 30 } : undefined,
     dueDay: data.dueDay ? Number(data.dueDay) : undefined,
+    // Último día (inclusive) de una serie recurrente; sin sentido para 'once'.
+    endDate: data.endDate && (data.frequency || 'once') !== 'once' ? data.endDate : undefined,
     paymentMethod: (data.paymentMethod || '').trim(),
     notes: (data.notes || '').trim(),
   };

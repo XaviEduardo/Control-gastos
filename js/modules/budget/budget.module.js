@@ -207,7 +207,7 @@ export function renderBudgetModule(container) {
       </div>
       <div>
         <label for="${formId}-amount">Presupuesto mensual</label>
-        <input type="number" id="${formId}-amount" name="amount" min="0" step="0.01" required>
+        <input type="number" inputmode="decimal" id="${formId}-amount" name="amount" min="0" step="0.01" required>
       </div>
       <p class="form-error hidden"></p>
     `;
@@ -260,7 +260,7 @@ export function renderBudgetModule(container) {
     form.innerHTML = `
       <div>
         <label for="${formId}-amount">Monto (${escapeHtml(title)})</label>
-        <input type="number" id="${formId}-amount" name="amount" min="0" step="0.01" required value="${currentAmount ?? ''}">
+        <input type="number" inputmode="decimal" id="${formId}-amount" name="amount" min="0" step="0.01" required value="${currentAmount ?? ''}">
       </div>
       <p class="form-error hidden"></p>
     `;

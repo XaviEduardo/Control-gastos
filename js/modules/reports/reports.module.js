@@ -130,7 +130,7 @@ export function renderReportsModule(container) {
     } else {
       const wrap = document.createElement('div');
       wrap.className = 'flex items-center gap-sm';
-      wrap.innerHTML = `<label for="reportsYearInput" style="margin:0;">Año</label><input type="number" id="reportsYearInput" step="1" value="${year}">`;
+      wrap.innerHTML = `<label for="reportsYearInput" style="margin:0;">Año</label><input type="number" inputmode="numeric" id="reportsYearInput" step="1" value="${year}">`;
       wrap.querySelector('input').addEventListener('change', (e) => {
         const parsed = Number(e.target.value);
         if (Number.isInteger(parsed)) { year = parsed; persist(); render(); }

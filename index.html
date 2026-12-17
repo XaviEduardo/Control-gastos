@@ -1,11 +1,19 @@
 <!DOCTYPE html>
+<!-- Librerías vendorizadas (js/vendor, versiones fijas): chart.js 4.6.3 (chart.umd.min.js),
+     @supabase/supabase-js 2.120.1 (supabase.umd.js, expone window.supabase). -->
 <html lang="es">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>Control de Gastos</title>
 <link rel="manifest" href="manifest.json">
-<meta name="theme-color" content="#4F46E5">
+<meta name="theme-color" content="#4F46E5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0F1016" media="(prefers-color-scheme: dark)">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Gastos">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="stylesheet" href="css/variables.css">
 <link rel="stylesheet" href="css/base.css">
 <link rel="stylesheet" href="css/layout.css">
@@ -50,18 +58,9 @@
     </div>
   </div>
 
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
+  <script src="js/vendor/chart.umd.min.js"></script>
+  <script src="js/vendor/supabase.umd.js"></script>
   <script type="module" src="js/app.js"></script>
-  <script>
-    // PWA básica (ver sw.js): registro best-effort, nunca bloquea la carga de la app si falla
-    // (ej. restricciones de un servidor de pruebas local).
-    if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => {
-        navigator.serviceWorker.register('sw.js').catch((error) => {
-          console.error('No se pudo registrar el service worker', error);
-        });
-      });
-    }
-  </script>
+  <script type="module" src="js/sw-register.js"></script>
 </body>
 </html>

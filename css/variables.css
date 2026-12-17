@@ -42,6 +42,15 @@
   --radius-sm: 8px;
   --radius-md: 14px;
   --radius-lg: 20px;
+  --radius-pill: 999px;
+
+  /* ---------- Controles táctiles y escala z-index (T5) ---------- */
+  --control-height: 44px;
+  --control-height-lg: 48px;
+  --z-header: 30;
+  --z-nav: 40;
+  --z-modal: 50;
+  --z-toast: 60;
 
   /* ---------- Spacing ---------- */
   --space-xs: 4px;
@@ -57,7 +66,7 @@
      Escala ampliada con nombres semánticos (display/kpi/page-title/...) sin tocar los tokens
      xs..2xl existentes — evita romper ningún módulo que ya los use. */
   --font-family: 'Segoe UI', system-ui, -apple-system, Roboto, Helvetica, Arial, sans-serif;
-  --font-size-xs: 0.6875rem;   /* metadatos/eyebrow/caption */
+  --font-size-xs: 0.75rem;     /* metadatos/eyebrow/caption */
   --font-size-sm: 0.8125rem;   /* body secundario, labels */
   --font-size-md: 0.9375rem;   /* body */
   --font-size-lg: 1.125rem;    /* card title / section title */

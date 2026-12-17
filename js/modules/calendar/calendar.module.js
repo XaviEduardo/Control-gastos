@@ -19,6 +19,7 @@ import {
   MONTH_NAMES, startOfMonth, endOfMonth, startOfWeek, endOfWeek, toISODate, formatDateShort, formatDateLong,
 } from '../../core/dates.js';
 import { getOccurrencesInRange, frequencyLabel } from '../../services/recurrenceService.js';
+import { getMandadoCategoryId } from '../../services/financeService.js';
 import { escapeHtml } from '../../core/validators.js';
 
 const WEEKDAY_LABELS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
@@ -39,10 +40,6 @@ export function renderCalendarModule(container) {
 
   function persist() {
     State.setSettings({ selectedMonth: month, selectedYear: year });
-  }
-
-  function mandadoCategoryId() {
-    return expenseCategoryRepo.list().find((c) => c.name.trim().toLowerCase() === 'mandado')?.id || null;
   }
 
   function buildOccurrenceMap(rangeStart, rangeEnd) {
@@ -85,7 +82,7 @@ export function renderCalendarModule(container) {
     const gridStart = startOfWeek(monthStart);
     const gridEnd = endOfWeek(monthEnd);
     const occurrenceMap = buildOccurrenceMap(gridStart, gridEnd);
-    const mandadoId = mandadoCategoryId();
+    const mandadoId = getMandadoCategoryId();
 
     root.appendChild(renderGrid({ monthStart, monthEnd, gridStart, gridEnd, occurrenceMap, mandadoId }));
     root.appendChild(renderDayDetail(occurrenceMap));

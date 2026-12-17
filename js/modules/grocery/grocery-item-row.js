@@ -67,6 +67,7 @@ export function renderItemRow(item, list, { onChange }) {
 
   const qtyInput = document.createElement('input');
   qtyInput.type = 'number';
+  qtyInput.inputMode = 'decimal';
   qtyInput.min = '0';
   qtyInput.step = '0.01';
   qtyInput.value = item.quantity;
@@ -101,6 +102,7 @@ export function renderItemRow(item, list, { onChange }) {
 
   const estInput = document.createElement('input');
   estInput.type = 'number';
+  estInput.inputMode = 'decimal';
   estInput.min = '0';
   estInput.step = '0.01';
   estInput.placeholder = 'Precio est.';
@@ -126,6 +128,7 @@ export function renderItemRow(item, list, { onChange }) {
 
   const actualInput = document.createElement('input');
   actualInput.type = 'number';
+  actualInput.inputMode = 'decimal';
   actualInput.min = '0';
   actualInput.step = '0.01';
   actualInput.placeholder = 'Precio real';

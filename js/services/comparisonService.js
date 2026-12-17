@@ -8,6 +8,7 @@ import { parseFlexibleDate } from '../core/dates.js';
 import { itemsForList } from './groceryService.js';
 import { normalizePrice, getUnitDimension, getBaseQuantity } from './priceService.js';
 import StoreChainRepository from '../modules/stores/store-chain.repository.js';
+import { roundMoney } from '../core/currency.js';
 
 // V2-2: "tienda" pasa a ser StoreBranch (`storeBranches`, no la `stores` congelada desde la
 // migración — ver docs/v2-migration-plan.md). El id de una branch migrada es el MISMO id que
@@ -114,7 +115,8 @@ function costForItemAtStore(item, storeId) {
   if (getUnitDimension(item.unit) !== normalized.dimension) return null;
   const baseQuantityNeeded = getBaseQuantity(item.quantity, item.unit);
   if (baseQuantityNeeded === null) return null;
-  return { cost: normalized.pricePerBaseUnit * baseQuantityNeeded, priceEntry, normalized };
+  // `cost` es dinero mostrado (se redondea a centavos); pricePerBaseUnit queda sin redondear.
+  return { cost: roundMoney(normalized.pricePerBaseUnit * baseQuantityNeeded), priceEntry, normalized };
 }
 
 /** NIVEL 2 — Compara una lista de mandado completa entre tiendas: costo de comprar todo
@@ -143,7 +145,7 @@ export function compareListAcrossStores(listId) {
       let covered = 0;
       comparableItems.forEach(({ options }) => {
         const match = options.find((o) => o.store.id === store.id);
-        if (match) { total += match.cost; covered += 1; }
+        if (match) { total = roundMoney(total + match.cost); covered += 1; }
       });
       return { store, total, covered, missing: comparableItems.length - covered };
     })
@@ -162,10 +164,10 @@ export function compareListAcrossStores(listId) {
       item, store: best.store, cost: best.cost, priceEntry: best.priceEntry, normalized: best.normalized, pricePerItemUnit,
     };
   });
-  const optimizedTotal = optimized.reduce((sum, entry) => sum + entry.cost, 0);
+  const optimizedTotal = roundMoney(optimized.reduce((sum, entry) => sum + entry.cost, 0));
 
   const potentialSavings = bestSingleStoreFullCoverage
-    ? bestSingleStoreFullCoverage.total - optimizedTotal
+    ? roundMoney(bestSingleStoreFullCoverage.total - optimizedTotal)
     : null;
 
   return {

@@ -144,7 +144,35 @@ export function renderSettingsModule(container) {
     });
 
     const row = settingsControlRow({ icon: 'wallet', title: 'Moneda', control: select });
-    return renderSection('Preferencias', [row]);
+    return renderSection('Preferencias', [row, renderMandadoCategoryRow()]);
+  }
+
+  // Categoría de gasto que cuenta como "mandado" (Dashboard/Semana/Mes/presupuesto de mandado y
+  // "Registrar como gasto" de las listas). Se guarda por id, nunca por nombre.
+  function renderMandadoCategoryRow() {
+    const settings = State.getSettings();
+    const categories = State.getCollection('expenseCategories');
+    const currentId = settings.mandadoCategoryId || '';
+    const options = categories.filter((c) => c.status === 'active' || c.id === currentId);
+    const select = document.createElement('select');
+    select.setAttribute('aria-label', 'Categoría de mandado');
+    select.style.width = 'auto';
+    select.innerHTML = `<option value="">Sin categoría de mandado</option>${options
+      .map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}${c.status === 'active' ? '' : ' (inactiva)'}</option>`)
+      .join('')}`;
+    select.value = options.some((c) => c.id === currentId) ? currentId : '';
+    select.addEventListener('change', () => {
+      State.setSettings({ mandadoCategoryId: select.value || null });
+      showToast('Categoría de mandado actualizada');
+      render();
+    });
+
+    return settingsControlRow({
+      icon: 'cart',
+      title: 'Categoría de mandado',
+      subtitle: 'Gastos de esta categoría cuentan como mandado en resúmenes y presupuesto',
+      control: select,
+    });
   }
 
   // ---------- Apariencia ----------
@@ -208,11 +236,15 @@ export function renderSettingsModule(container) {
 
   function renderDataSection() {
     const { sizeKB, counts, lastUpdated, sync } = storageStats();
-    const syncText = sync.state === 'syncing'
-      ? 'sincronizando...'
-      : sync.state === 'error'
-        ? 'guardado local - pendiente de nube'
-        : 'sincronizado con la nube';
+    const SYNC_TEXT = {
+      syncing: 'sincronizando...',
+      error: 'guardado local - pendiente de nube',
+      offline: 'sin conexión - guardado local',
+      auth: 'sesión terminada - guardado local',
+      conflict: 'conflicto de sincronización - pendiente de decidir',
+    };
+    const syncText = SYNC_TEXT[sync.state]
+      || (sync.dirty ? 'guardado local - pendiente de nube' : 'sincronizado con la nube');
     const lastUpdatedText = lastUpdated ? formatDateTime(lastUpdated) : 'todavía no se ha guardado nada';
 
     const row = document.createElement('div');
@@ -342,7 +374,12 @@ export function renderSettingsModule(container) {
       return;
     }
 
-    showToast('Respaldo restaurado. Recargando la aplicación…');
+    // Se espera la subida antes de recargar (si no hay red, queda pendiente y marcada para
+    // sobrescribir la nube en la próxima carga — ver StorageService.importData).
+    const uploaded = await StorageService.flush();
+    showToast(uploaded
+      ? 'Respaldo restaurado. Recargando la aplicación…'
+      : 'Respaldo restaurado en este dispositivo; se subirá a la nube al recuperar conexión. Recargando…');
     setTimeout(() => window.location.reload(), 700);
   }
 
@@ -389,6 +426,9 @@ export function renderSettingsModule(container) {
       title: 'Cerrar sesión',
       subtitle: 'Tus datos quedan guardados en la nube para la próxima vez',
       onAction: async () => {
+        // Sube lo pendiente antes de cerrar sesión; si no hay red, los cambios siguen marcados
+        // como pendientes en este dispositivo y se suben al volver a entrar.
+        await StorageService.flush();
         await signOut();
         window.location.reload();
       },

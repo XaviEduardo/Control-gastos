@@ -7,6 +7,7 @@ import GroceryListRepository from './grocery-list.repository.js';
 import { createCategoryRepository } from '../shared/category-repository.js';
 import ExpenseRepository from '../expenses/expense.repository.js';
 import { listTotals } from '../../services/groceryService.js';
+import { getMandadoCategoryId } from '../../services/financeService.js';
 import { renderEmptyState } from '../../components/empty-state.js';
 import { ensureActionMenuOutsideClick } from '../../components/action-menu.js';
 import { iconMarkup } from '../../components/icons.js';
@@ -254,11 +255,12 @@ export function renderGroceryListModule(container) {
       return card;
     }
 
-    const mandadoCategory = expenseCategoryRepo.list().find((c) => c.name.trim().toLowerCase() === 'mandado');
+    const mandadoCategoryId = getMandadoCategoryId();
+    const mandadoCategory = mandadoCategoryId ? expenseCategoryRepo.list().find((c) => c.id === mandadoCategoryId) : null;
     if (!mandadoCategory) {
       const msg = document.createElement('p');
       msg.className = 'text-muted';
-      msg.textContent = 'Crea una categoría de gasto llamada "Mandado" (desde Gastos) para poder registrar aquí el total real.';
+      msg.textContent = 'Elige tu "Categoría de mandado" en Configuración para poder registrar aquí el total real como gasto.';
       card.appendChild(msg);
       return card;
     }
@@ -352,7 +354,7 @@ export function renderGroceryListModule(container) {
       </div>
       <div>
         <label for="${formId}-budget">Presupuesto (opcional)</label>
-        <input type="number" id="${formId}-budget" name="budget" min="0" step="0.01" value="${existing?.budget ?? ''}">
+        <input type="number" inputmode="decimal" id="${formId}-budget" name="budget" min="0" step="0.01" value="${existing?.budget ?? ''}">
       </div>
       <div>
         <label for="${formId}-notes">Notas (opcional)</label>

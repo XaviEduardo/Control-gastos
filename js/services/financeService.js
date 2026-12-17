@@ -3,6 +3,7 @@
 
 import State from '../core/state.js';
 import { getOccurrencesInRange } from './recurrenceService.js';
+import { roundMoney } from '../core/currency.js';
 import { startOfWeek, endOfWeek, startOfMonth, endOfMonth, startOfYear, endOfYear, parseFlexibleDate } from '../core/dates.js';
 
 /** Resuelve un `period` ({type:'week'|'month'|'year', date}) a [inicio, fin]. Reutilizable por
@@ -23,22 +24,22 @@ export function getPeriodRange(period) {
 function sumOccurrences(items, start, end) {
   return items.reduce((sum, item) => {
     const occurrences = getOccurrencesInRange(item, start, end);
-    return sum + occurrences.length * (Number(item.amount) || 0);
+    return sum + roundMoney(occurrences.length * (Number(item.amount) || 0));
   }, 0);
 }
 
 export function totalIncome(period) {
   const [start, end] = getPeriodRange(period);
-  return sumOccurrences(State.getCollection('incomes'), start, end);
+  return roundMoney(sumOccurrences(State.getCollection('incomes'), start, end));
 }
 
 export function totalExpenses(period) {
   const [start, end] = getPeriodRange(period);
-  return sumOccurrences(State.getCollection('expenses'), start, end);
+  return roundMoney(sumOccurrences(State.getCollection('expenses'), start, end));
 }
 
 export function balance(period) {
-  return totalIncome(period) - totalExpenses(period);
+  return roundMoney(totalIncome(period) - totalExpenses(period));
 }
 
 export function expensesByCategory(period) {
@@ -47,8 +48,8 @@ export function expensesByCategory(period) {
   State.getCollection('expenses').forEach((expense) => {
     const occurrences = getOccurrencesInRange(expense, start, end);
     if (!occurrences.length) return;
-    const amount = occurrences.length * (Number(expense.amount) || 0);
-    totals.set(expense.categoryId, (totals.get(expense.categoryId) || 0) + amount);
+    const amount = roundMoney(occurrences.length * (Number(expense.amount) || 0));
+    totals.set(expense.categoryId, roundMoney((totals.get(expense.categoryId) || 0) + amount));
   });
   const categories = State.getCollection('expenseCategories');
   const result = categories.map((category) => ({
@@ -59,7 +60,7 @@ export function expensesByCategory(period) {
   // categorías nunca se eliminan físicamente en flujos normales) NO debe desaparecer del
   // desglose: se agrupa en "Sin categoría" para que la suma siga coincidiendo con totalExpenses().
   const knownIds = new Set(categories.map((c) => c.id));
-  const orphanTotal = [...totals.entries()].reduce((sum, [id, amount]) => (knownIds.has(id) ? sum : sum + amount), 0);
+  const orphanTotal = roundMoney([...totals.entries()].reduce((sum, [id, amount]) => (knownIds.has(id) ? sum : sum + amount), 0));
   if (orphanTotal > 0) {
     result.push({ category: { id: null, name: 'Sin categoría', icon: '❓', status: 'active' }, total: orphanTotal });
   }
@@ -87,9 +88,21 @@ export function previousPeriod(period) {
   return { type: 'month', date: d };
 }
 
-/** Total gastado en la categoría "Mandado" en el periodo, o null si esa categoría no existe. */
+/** Id de la categoría de gasto configurada como "mandado" (Configuración >
+ * `settings.mandadoCategoryId`), o null si no hay ninguna configurada o ya no existe. Nunca se
+ * resuelve por nombre: el usuario puede renombrar la categoría sin perder la relación. */
+export function getMandadoCategoryId() {
+  const id = State.getSettings()?.mandadoCategoryId;
+  if (!id) return null;
+  return State.getCollection('expenseCategories').some((c) => c.id === id) ? id : null;
+}
+
+/** Total gastado en la categoría de mandado configurada en el periodo, o null si no hay
+ * categoría configurada (o la configurada ya no existe). */
 export function mandadoTotal(period) {
-  const entry = expensesByCategory(period).find((b) => b.category.name.trim().toLowerCase() === 'mandado');
+  const id = getMandadoCategoryId();
+  if (!id) return null;
+  const entry = expensesByCategory(period).find((b) => b.category.id === id);
   return entry ? entry.total : null;
 }
 
@@ -99,8 +112,8 @@ export function incomeByType(period) {
   State.getCollection('incomes').forEach((income) => {
     const occurrences = getOccurrencesInRange(income, start, end);
     if (!occurrences.length) return;
-    const amount = occurrences.length * (Number(income.amount) || 0);
-    totals.set(income.incomeTypeId, (totals.get(income.incomeTypeId) || 0) + amount);
+    const amount = roundMoney(occurrences.length * (Number(income.amount) || 0));
+    totals.set(income.incomeTypeId, roundMoney((totals.get(income.incomeTypeId) || 0) + amount));
   });
   const types = State.getCollection('incomeTypes');
   const result = types.map((type) => ({
@@ -110,7 +123,7 @@ export function incomeByType(period) {
   // Mismo criterio que expensesByCategory: un incomeTypeId huérfano no debe desaparecer del
   // desglose, para que la suma siga coincidiendo con totalIncome().
   const knownIds = new Set(types.map((t) => t.id));
-  const orphanTotal = [...totals.entries()].reduce((sum, [id, amount]) => (knownIds.has(id) ? sum : sum + amount), 0);
+  const orphanTotal = roundMoney([...totals.entries()].reduce((sum, [id, amount]) => (knownIds.has(id) ? sum : sum + amount), 0));
   if (orphanTotal > 0) {
     result.push({ type: { id: null, name: 'Sin tipo', icon: '❓', status: 'active' }, total: orphanTotal });
   }

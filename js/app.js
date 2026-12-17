@@ -24,6 +24,8 @@ import { renderReportsModule } from './modules/reports/reports.module.js';
 import { renderSettingsModule } from './modules/settings/settings.module.js';
 import { setCurrency } from './core/currency.js';
 import { waitForSession } from './core/auth-gate.js';
+import { onAuthStateChange } from './core/auth.js';
+import { openSyncConflictDialog, showSyncNotice } from './components/sync-conflict-dialog.js';
 import { showToast } from './components/toast.js';
 import { applyTheme } from './core/theme.js';
 import { openMovementForm } from './modules/shared/movement-form.js';
@@ -229,12 +231,82 @@ function updateLastSavedLabel() {
   if (!label) return;
   const lastUpdated = StorageService.getLastUpdated();
   const sync = StorageService.getSyncStatus();
+  const actionable = sync.state === 'conflict';
   if (sync.state === 'syncing') {
     label.textContent = sync.pending > 1 ? `Guardando ${sync.pending} cambios…` : 'Guardando…';
+  } else if (sync.state === 'conflict') {
+    label.textContent = 'Conflicto de sincronización';
+  } else if (sync.state === 'offline') {
+    label.textContent = sync.dirty ? 'Sin conexión · guardado en este dispositivo' : 'Sin conexión';
+  } else if (sync.state === 'auth') {
+    label.textContent = 'Sesión terminada · guardado local';
   } else if (sync.state === 'error') {
     label.textContent = lastUpdated ? `Guardado local · pendiente de nube` : 'Pendiente de nube';
   } else {
     label.textContent = lastUpdated ? `Sincronizado ${formatDateShort(lastUpdated)}` : '';
+  }
+  // En conflicto el rótulo es accionable (abre el diálogo de resolución).
+  label.classList.toggle('app-header__saved--action', actionable);
+  label.style.cursor = actionable ? 'pointer' : '';
+  label.style.textDecoration = actionable ? 'underline' : '';
+  if (actionable) {
+    label.setAttribute('role', 'button');
+    label.setAttribute('tabindex', '0');
+  } else {
+    label.removeAttribute('role');
+    label.removeAttribute('tabindex');
+  }
+}
+
+// Tanda 3 — sincronización segura: conflictos, avisos de cambios remotos y fin de sesión.
+function showSessionEndedNotice() {
+  showSyncNotice({
+    id: 'syncSessionNotice',
+    message: 'Tu sesión terminó, vuelve a iniciar sesión. Tus cambios quedan guardados en este dispositivo.',
+    actionText: 'Iniciar sesión',
+    dismissible: false,
+  });
+}
+
+function setupSyncUi() {
+  const label = document.getElementById('lastSavedLabel');
+  const openIfConflict = () => {
+    if (StorageService.getSyncStatus().state === 'conflict') openSyncConflictDialog();
+  };
+  label?.addEventListener('click', openIfConflict);
+  label?.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      openIfConflict();
+    }
+  });
+
+  on('sync:conflict', () => openSyncConflictDialog());
+  on('sync:auth', showSessionEndedNotice);
+  on('sync:remote-changed', ({ source } = {}) => {
+    showSyncNotice({
+      id: 'syncRemoteNotice',
+      message: source === 'tab'
+        ? 'Hay cambios nuevos desde otra pestaña — recarga para verlos.'
+        : 'Hay cambios nuevos de otro dispositivo — recarga para verlos.',
+    });
+  });
+  on('storage:local-error', () => {
+    showToast('No se pudo guardar en este dispositivo (almacenamiento lleno o bloqueado). Exporta un respaldo desde Configuración.', { type: 'error', duration: 6000 });
+  });
+
+  // La sesión puede cerrarse en otra pestaña o expirar sin poder renovarse: se detienen las
+  // subidas (no es un error de red) y se pide volver a iniciar sesión.
+  onAuthStateChange((session, event) => {
+    if (event === 'SIGNED_OUT' || !session) StorageService.handleSessionEnded();
+  });
+
+  // Estado que pudo producirse en load(), antes de que existieran estas suscripciones.
+  const initial = StorageService.getSyncStatus();
+  if (initial.state === 'conflict') openSyncConflictDialog();
+  else if (initial.state === 'auth') showSessionEndedNotice();
+  else if (initial.state === 'offline') {
+    showToast('Sin conexión: trabajas con los datos guardados en este dispositivo.', { type: 'error' });
   }
 }
 
@@ -302,8 +374,12 @@ async function bootstrap() {
   // No bloquea nada (ver storage.js#writeRaw): solo avisa si una escritura no llegó a la nube,
   // para que el usuario sepa que ese cambio por ahora solo vive en este dispositivo.
   on('sync:error', () => {
-    showToast('Sin conexión con la nube: tus cambios se guardaron solo en este dispositivo.', { type: 'error' });
+    const { state } = StorageService.getSyncStatus();
+    showToast(state === 'offline'
+      ? 'Sin conexión con la nube: tus cambios se guardaron solo en este dispositivo.'
+      : 'La nube no respondió: tus cambios se guardaron en este dispositivo y se reintentará.', { type: 'error' });
   });
+  setupSyncUi();
 
   buildSidebarNav();
   buildMobileNav();

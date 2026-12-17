@@ -5,13 +5,12 @@
 import { openModal } from '../../components/modal.js';
 import { showToast } from '../../components/toast.js';
 import { createCategoryRepository } from './category-repository.js';
-import IncomeRepository from '../income/income.repository.js';
-import ExpenseRepository from '../expenses/expense.repository.js';
-import { toISODate } from '../../core/dates.js';
+import { toISODate, formatDateShort } from '../../core/dates.js';
 import { isRequired, isPositiveNumber, isValidDate, validate, escapeHtml } from '../../core/validators.js';
 import { FREQUENCY_OPTIONS } from '../../services/recurrenceService.js';
 import MovementTemplateRepository from './movement-template.repository.js';
 import { templateToMovementPayload } from '../../services/movementTemplateService.js';
+import { saveMovementWithHistory } from './amount-change-dialog.js';
 
 const incomeTypeRepo = createCategoryRepository('incomeTypes');
 const expenseCategoryRepo = createCategoryRepository('expenseCategories');
@@ -48,7 +47,7 @@ export function openMovementForm({ type, existing, defaultDate, onSaved }) {
     <div class="form-row">
       <div>
         <label for="${formId}-amount">Cantidad</label>
-        <input type="number" id="${formId}-amount" name="amount" min="0" step="0.01" required value="${existing?.amount ?? ''}">
+        <input type="number" inputmode="decimal" id="${formId}-amount" name="amount" min="0" step="0.01" required value="${existing?.amount ?? ''}">
       </div>
       <div>
         <label for="${formId}-date">Fecha</label>
@@ -65,7 +64,11 @@ export function openMovementForm({ type, existing, defaultDate, onSaved }) {
     </div>
     <div data-custom-rule class="${existing?.frequency === 'custom' ? '' : 'hidden'}">
       <label for="${formId}-interval">Repetir cada (días)</label>
-      <input type="number" id="${formId}-interval" name="intervalDays" min="1" value="${existing?.customRule?.intervalDays || 30}">
+      <input type="number" inputmode="numeric" id="${formId}-interval" name="intervalDays" min="1" value="${existing?.customRule?.intervalDays || 30}">
+    </div>
+    <div data-end-date class="${!existing?.frequency || existing.frequency === 'once' ? 'hidden' : ''}">
+      <label for="${formId}-endDate">Termina el (opcional)</label>
+      <input type="date" id="${formId}-endDate" name="endDate" value="${escapeHtml(existing?.endDate || '')}">
     </div>
     <p class="form-error hidden"></p>
   `;
@@ -85,9 +88,12 @@ export function openMovementForm({ type, existing, defaultDate, onSaved }) {
   freqSelect.innerHTML = FREQUENCY_OPTIONS.map((f) => `<option value="${f.value}">${f.label}</option>`).join('');
   freqSelect.value = existing?.frequency || 'once';
   const customRuleField = form.querySelector('[data-custom-rule]');
-  freqSelect.addEventListener('change', () => {
+  const endDateField = form.querySelector('[data-end-date]');
+  const syncFrequencyFields = () => {
     customRuleField.classList.toggle('hidden', freqSelect.value !== 'custom');
-  });
+    endDateField.classList.toggle('hidden', freqSelect.value === 'once');
+  };
+  freqSelect.addEventListener('change', syncFrequencyFields);
 
   let appliedTemplatePayload = null;
   if (!existing) {
@@ -107,7 +113,7 @@ export function openMovementForm({ type, existing, defaultDate, onSaved }) {
         categorySelect.value = isIncome ? appliedTemplatePayload.incomeTypeId : appliedTemplatePayload.categoryId;
         freqSelect.value = appliedTemplatePayload.frequency || 'once';
         form.querySelector(`#${formId}-interval`).value = appliedTemplatePayload.intervalDays || 30;
-        customRuleField.classList.toggle('hidden', freqSelect.value !== 'custom');
+        syncFrequencyFields();
       });
     } else {
       form.querySelector('[data-template-picker]')?.classList.add('hidden');
@@ -126,14 +132,15 @@ export function openMovementForm({ type, existing, defaultDate, onSaved }) {
   saveBtn.textContent = existing ? 'Guardar cambios' : `Agregar ${isIncome ? 'ingreso' : 'gasto'}`;
   footer.append(cancelBtn, saveBtn);
 
-  const modal = openModal({
+  const openFormModal = () => openModal({
     title: existing ? `Editar ${isIncome ? 'ingreso' : 'gasto'}` : `Agregar ${isIncome ? 'ingreso' : 'gasto'}`,
     content: form,
     footer,
   });
+  let modal = openFormModal();
   cancelBtn.addEventListener('click', () => modal.close());
 
-  form.addEventListener('submit', (event) => {
+  form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const data = new FormData(form);
     const categoryId = data.get('categoryRef');
@@ -144,6 +151,7 @@ export function openMovementForm({ type, existing, defaultDate, onSaved }) {
       date: data.get('date'),
       frequency: data.get('frequency'),
       intervalDays: data.get('intervalDays'),
+      endDate: data.get('frequency') === 'once' ? '' : (data.get('endDate') || ''),
       notes: appliedTemplatePayload?.notes ?? existing?.notes ?? '',
     };
 
@@ -162,6 +170,7 @@ export function openMovementForm({ type, existing, defaultDate, onSaved }) {
       { valid: isPositiveNumber(payload.amount), message: 'La cantidad debe ser mayor a 0.' },
       { valid: isValidDate(payload.date), message: 'La fecha no es válida.' },
       { valid: isRequired(categoryId), message: `Selecciona ${isIncome ? 'un tipo' : 'una categoría'}.` },
+      { valid: !payload.endDate || (isValidDate(payload.endDate) && payload.endDate >= payload.date), message: 'La fecha de término debe ser igual o posterior a la fecha.' },
     ]);
 
     const errorEl = form.querySelector('.form-error');
@@ -172,12 +181,15 @@ export function openMovementForm({ type, existing, defaultDate, onSaved }) {
     }
     errorEl.classList.add('hidden');
 
-    const repository = isIncome ? IncomeRepository : ExpenseRepository;
-    if (existing) repository.update(existing.id, payload);
-    else repository.create(payload);
+    const result = await saveMovementWithHistory({ kind: type, existing, payload });
+    if (result.status === 'cancelled') {
+      modal = openFormModal();
+      return;
+    }
 
     modal.close();
-    showToast(existing ? `${isIncome ? 'Ingreso' : 'Gasto'} actualizado` : `${isIncome ? 'Ingreso' : 'Gasto'} agregado`);
+    if (result.status === 'split') showToast(`Nuevo monto aplicado desde el ${formatDateShort(result.startDate)}; el historial se conserva`);
+    else showToast(existing ? `${isIncome ? 'Ingreso' : 'Gasto'} actualizado` : `${isIncome ? 'Ingreso' : 'Gasto'} agregado`);
     onSaved?.();
   });
 }

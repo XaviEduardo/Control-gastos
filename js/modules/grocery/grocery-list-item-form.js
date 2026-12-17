@@ -53,7 +53,7 @@ export function openGroceryItemForm({ list, onSaved }) {
     <div class="form-row">
       <div>
         <label for="${formId}-quantity">Cantidad</label>
-        <input type="number" id="${formId}-quantity" name="quantity" min="0" step="0.01" value="1" required>
+        <input type="number" inputmode="decimal" id="${formId}-quantity" name="quantity" min="0" step="0.01" value="1" required>
       </div>
       <div>
         <label for="${formId}-unit">Unidad</label>
@@ -62,7 +62,7 @@ export function openGroceryItemForm({ list, onSaved }) {
     </div>
     <div>
       <label for="${formId}-price">Precio estimado por unidad (opcional)</label>
-      <input type="number" id="${formId}-price" name="estimatedPrice" min="0" step="0.01">
+      <input type="number" inputmode="decimal" id="${formId}-price" name="estimatedPrice" min="0" step="0.01">
     </div>
     <div>
       <label for="${formId}-notes">Notas (opcional)</label>

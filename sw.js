@@ -1,15 +1,22 @@
 // Service worker del "app shell" (PWA básica). Cache-first SOLO para assets same-origin
-// precacheados aquí abajo. Las peticiones cross-origin (Supabase, Chart.js/supabase-js por CDN)
+// precacheados aquí abajo. Las peticiones cross-origin (Supabase)
 // se dejan pasar intactas sin pasar por 'respondWith' en absoluto — esta app sincroniza datos
 // reales en vivo con Supabase, así que esas peticiones NUNCA deben servirse desde caché.
 
-const CACHE_NAME = 'control-gastos-shell-v3';
+const CACHE_NAME = 'control-gastos-shell-v8';
 
 const APP_SHELL = [
   './',
   './index.html',
   './manifest.json',
   './icons/icon.svg',
+  './icons/icon-192.png',
+  './icons/icon-512.png',
+  './icons/icon-maskable-512.png',
+  './icons/apple-touch-icon.png',
+  './js/vendor/chart.umd.min.js',
+  './js/vendor/supabase.umd.js',
+  './js/sw-register.js',
   './css/variables.css',
   './css/base.css',
   './css/layout.css',
@@ -42,6 +49,8 @@ const APP_SHELL = [
   './js/components/stat-card.js',
   './js/components/table.js',
   './js/components/icons.js',
+  './js/components/reminder-banner.js',
+  './js/components/sync-conflict-dialog.js',
   './js/modules/budget/budget.repository.js',
   './js/modules/budget/budget.module.js',
   './js/modules/dashboard/dashboard.module.js',
@@ -56,6 +65,7 @@ const APP_SHELL = [
   './js/modules/expenses/expense-payment.repository.js',
   './js/modules/shared/category-repository.js',
   './js/modules/shared/movement-form.js',
+  './js/modules/shared/amount-change-dialog.js',
   './js/modules/shared/movement-template.repository.js',
   './js/modules/settings/settings.module.js',
   './js/modules/settings/movement-templates-section.js',
@@ -88,7 +98,9 @@ const APP_SHELL = [
   './js/services/comparisonService.js',
   './js/services/groceryService.js',
   './js/services/movementTemplateService.js',
+  './js/services/movementSeriesService.js',
   './js/services/priceService.js',
+  './js/services/remindersService.js',
   './js/services/purchaseObservationService.js',
   './js/services/budgetService.js',
   './js/services/financeService.js',
@@ -96,11 +108,12 @@ const APP_SHELL = [
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(APP_SHELL))
-      .then(() => self.skipWaiting()),
-  );
+  // Sin skipWaiting automático: el SW nuevo espera a que el usuario acepte (mensaje SKIP_WAITING).
+  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)));
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {
@@ -113,8 +126,7 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const requestUrl = new URL(event.request.url);
-  // Regla innegociable: cualquier petición que no sea de este mismo origen (Supabase, CDNs de
-  // Chart.js/supabase-js) se deja pasar sin tocar — nunca se cachea ni se sirve desde caché.
+  // Regla innegociable: cualquier petición que no sea de este mismo origen (Supabase) se deja pasar sin tocar — nunca se cachea ni se sirve desde caché.
   if (requestUrl.origin !== self.location.origin) return;
 
   event.respondWith(

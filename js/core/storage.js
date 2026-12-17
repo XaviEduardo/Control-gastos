@@ -2,12 +2,22 @@
 // (ver docs/decisions.md). Sustituir esta implementación permite migrar a IndexedDB/API sin
 // tocar el resto de la aplicación.
 //
-// Fase 1 Supabase (ver docs/decisions.md): la nube es la fuente de verdad; localStorage se
-// conserva como caché de solo-lectura para seguir funcionando sin conexión (ej. dentro del
-// súper). Las escrituras actualizan la caché local de forma síncrona (mismo comportamiento de
-// siempre) y disparan una sincronización a Supabase en segundo plano; si esa sincronización
-// falla (sin conexión), se emite 'sync:error' por core/events.js en vez de lanzar una excepción
-// — la UI nunca se bloquea esperando a la red, igual que antes nunca esperaba a disco.
+// Fase 1 Supabase (ver docs/decisions.md): la nube guarda el documento compartido entre
+// dispositivos y localStorage es la caché local que permite seguir trabajando sin conexión
+// (ej. dentro del súper). Las escrituras actualizan la caché local de forma síncrona y programan
+// una sincronización a Supabase en segundo plano; la UI nunca espera a la red.
+//
+// Tanda 3 — sincronización segura (sin cambios de esquema SQL):
+// - Versión optimista: por usuario se guarda `baseUpdatedAt` (el `updated_at` EXACTO que devolvió
+//   el servidor en la última lectura/escritura exitosa) y `dirty` (hay cambios locales sin subir)
+//   en `control-gastos:meta:<userId>`. Ambos sobreviven a recargas.
+// - Escritura condicional: `update ... where updated_at = baseUpdatedAt`. Si no actualiza ninguna
+//   fila, otro dispositivo/pestaña escribió después: es un CONFLICTO, nunca se sobrescribe a
+//   ciegas. La copia local se conserva en `control-gastos:conflict:<userId>:<timestamp>` y el
+//   usuario decide (js/components/sync-conflict-dialog.js).
+// - load() ya no pisa cambios offline (dirty) con la nube ni sube la caché cuando la lectura
+//   remota falla.
+// - Subidas con debounce (coalesce): N cambios rápidos = 1 subida del documento más reciente.
 
 import { generateId } from './id.js';
 import { emit } from './events.js';
@@ -15,7 +25,10 @@ import { supabase } from './supabaseClient.js';
 
 const STORAGE_KEY = 'control-gastos:data';
 const LEGACY_STORAGE_KEY = STORAGE_KEY;
-const CURRENT_VERSION = 7;
+const META_KEY_PREFIX = 'control-gastos:meta';
+const CONFLICT_KEY_PREFIX = 'control-gastos:conflict';
+const CURRENT_VERSION = 8;
+const UPLOAD_DEBOUNCE_MS = 1500;
 let currentUserId = null;
 let syncStatus = {
   state: 'idle',
@@ -54,6 +67,26 @@ function scopedStorageKey(userId = currentUserId) {
   return userId ? `${STORAGE_KEY}:${userId}` : `${STORAGE_KEY}:anonymous`;
 }
 
+function metaStorageKey(userId = currentUserId) {
+  return `${META_KEY_PREFIX}:${userId || 'anonymous'}`;
+}
+
+function conflictKeyPrefix(userId = currentUserId) {
+  return `${CONFLICT_KEY_PREFIX}:${userId || 'anonymous'}:`;
+}
+
+// ---------- Caché local ----------
+
+// Aviso (una vez por racha de fallos) cuando localStorage rechaza una escritura — típicamente
+// porque está lleno. Nunca falla en silencio: app.js lo muestra como toast.
+let localWriteFailing = false;
+function reportLocalWrite(ok, error) {
+  if (ok) { localWriteFailing = false; return; }
+  if (localWriteFailing) return;
+  localWriteFailing = true;
+  emit('storage:local-error', error);
+}
+
 function readLocalCache() {
   try {
     const raw = localStorage.getItem(scopedStorageKey());
@@ -64,14 +97,20 @@ function readLocalCache() {
   }
 }
 
-function writeLocalCache(document) {
+function writeLocalJson(json) {
   try {
-    localStorage.setItem(scopedStorageKey(), JSON.stringify(document));
+    localStorage.setItem(scopedStorageKey(), json);
+    reportLocalWrite(true);
     return true;
   } catch (error) {
     console.error('StorageService: no se pudo escribir la caché local', error);
+    reportLocalWrite(false, error);
     return false;
   }
+}
+
+function writeLocalCache(document) {
+  return writeLocalJson(JSON.stringify(document));
 }
 
 function removeLocalCache() {
@@ -98,91 +137,406 @@ function migrateLegacyLocalCache(userId) {
   }
 }
 
+// ---------- Metadatos de sincronización (persistidos por usuario) ----------
+// baseUpdatedAt: `updated_at` del servidor (string tal cual) de la última lectura/escritura OK.
+// dirty: hay cambios locales que todavía no llegaron a la nube.
+// forceNext: la próxima subida sobrescribe sin control de versión (solo tras importar respaldo,
+//   que el usuario ya confirmó explícitamente).
+// attempts: `updated_at` de escrituras enviadas cuya respuesta no se confirmó; si la respuesta se
+//   perdió (red cortada justo después de que el servidor aplicó el cambio), permite reconocer
+//   esa escritura como propia en vez de reportar un falso conflicto. Se vacía en cada éxito.
+// conflictKey: clave de la copia de conflicto vigente (se reutiliza mientras el conflicto siga).
+// seedOnly: el documento local es el seed creado SIN poder consultar la nube; nunca debe ganarle
+//   a datos remotos reales.
+function defaultMeta() {
+  return {
+    baseUpdatedAt: null,
+    dirty: false,
+    forceNext: false,
+    attempts: [],
+    conflictKey: null,
+    seedOnly: false,
+  };
+}
+
+let meta = defaultMeta();
+
+function readMeta() {
+  try {
+    const raw = localStorage.getItem(metaStorageKey());
+    const parsed = raw ? JSON.parse(raw) : null;
+    return { ...defaultMeta(), ...(parsed && typeof parsed === 'object' ? parsed : {}) };
+  } catch (error) {
+    console.error('StorageService: no se pudieron leer los metadatos de sincronización', error);
+    return defaultMeta();
+  }
+}
+
+function persistMeta(partial) {
+  meta = { ...meta, ...partial };
+  try {
+    localStorage.setItem(metaStorageKey(), JSON.stringify(meta));
+    return true;
+  } catch (error) {
+    console.error('StorageService: no se pudieron guardar los metadatos de sincronización', error);
+    reportLocalWrite(false, error);
+    return false;
+  }
+}
+
+function removeMetaAndConflictCopies(userId) {
+  try {
+    localStorage.removeItem(metaStorageKey(userId));
+    const prefix = conflictKeyPrefix(userId);
+    const keys = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith(prefix)) keys.push(key);
+    }
+    keys.forEach((key) => localStorage.removeItem(key));
+  } catch (error) {
+    console.error('StorageService: no se pudieron eliminar los metadatos de sincronización', error);
+  }
+}
+
+function saveConflictCopy(key, source, document, updatedAt) {
+  if (!key || !document) return false;
+  try {
+    localStorage.setItem(key, JSON.stringify({
+      source, savedAt: new Date().toISOString(), updatedAt: updatedAt || null, doc: document,
+    }));
+    return true;
+  } catch (error) {
+    console.error('StorageService: no se pudo guardar la copia de conflicto', error);
+    reportLocalWrite(false, error);
+    return false;
+  }
+}
+
+// ---------- Utilidades ----------
+
+// `updated_at` es timestamptz (precisión de microsegundos) y PostgREST lo devuelve con otro
+// formato que el ISO enviado (ej. "...00.123456+00:00" vs "...00.123456Z", y recorta ceros
+// finales). Se normaliza a segundos-epoch + microsegundos para compararlo sin perder precisión.
+function instantKey(value) {
+  if (!value || typeof value !== 'string') return null;
+  const match = value.trim().replace(' ', 'T')
+    .match(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}(?::?\d{2})?)?$/i);
+  if (!match) {
+    const ms = Date.parse(value);
+    return Number.isFinite(ms) ? `${Math.floor(ms / 1000)}.${String(ms % 1000).padStart(3, '0')}000` : null;
+  }
+  let offset = match[3] || 'Z';
+  if (/^[+-]\d{2}$/.test(offset)) offset += ':00';
+  else if (/^[+-]\d{4}$/.test(offset)) offset = `${offset.slice(0, 3)}:${offset.slice(3)}`;
+  const seconds = Date.parse(`${match[1]}${offset.toUpperCase()}`);
+  if (!Number.isFinite(seconds)) return null;
+  const micro = (match[2] || '').slice(0, 6).padEnd(6, '0');
+  return `${seconds / 1000}.${micro}`;
+}
+
+function sameInstant(a, b) {
+  const ka = instantKey(a);
+  return ka !== null && ka === instantKey(b);
+}
+
+function isOwnAttempt(updatedAt) {
+  return Array.isArray(meta.attempts) && meta.attempts.some((attempt) => sameInstant(attempt, updatedAt));
+}
+
+// Comparación estructural independiente del orden de claves (jsonb de Postgres no conserva el
+// orden de claves del JSON original). Solo se usa para descartar falsos conflictos.
+function canonicalJson(value) {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).filter((key) => value[key] !== undefined).sort()
+      .map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value === undefined ? null : value);
+}
+
+function sameDocument(a, b) {
+  if (!a || !b) return false;
+  try {
+    return canonicalJson(a) === canonicalJson(b);
+  } catch {
+    return false;
+  }
+}
+
+// Nuevo `updated_at` para una escritura: monotónico respecto a la base y con microsegundos
+// aleatorios, para que la escritura propia sea reconocible (meta.attempts) aunque otro
+// dispositivo escriba en el mismo milisegundo.
+function nextUpdatedAt(previous) {
+  const now = Date.now();
+  const prev = previous ? Date.parse(previous) : NaN;
+  const ms = Number.isFinite(prev) && prev >= now ? prev + 1 : now;
+  const micro = String(Math.floor(Math.random() * 1000)).padStart(3, '0');
+  return new Date(ms).toISOString().replace('Z', `${micro}Z`);
+}
+
+// ---------- Errores ----------
+
+function syncError(message, flags) {
+  return Object.assign(new Error(message), flags);
+}
+
+function remoteError(error, status) {
+  const wrapped = Object.assign(new Error(error?.message || 'Error de Supabase'), error);
+  if (status !== undefined && wrapped.status === undefined) wrapped.status = status;
+  return wrapped;
+}
+
+function isAuthError(error) {
+  if (!error) return false;
+  if (error.isAuthError || error.name === 'AuthSessionMissingError') return true;
+  if (error.name === 'AuthRetryableFetchError') return false;
+  const status = Number(error.status);
+  if (status === 401 || status === 403) return true;
+  if (['PGRST301', 'PGRST302', '42501'].includes(error.code)) return true;
+  return /jwt|refresh token|not authenticated|session/i.test(error.message || '');
+}
+
+function isNetworkError(error) {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+  if (!error) return false;
+  if (error.name === 'AuthRetryableFetchError' || Number(error.status) === 0) return true;
+  return /failed to fetch|networkerror|network request failed|load failed|fetch/i.test(error.message || '');
+}
+
+// ---------- Estado de sincronización ----------
+// Estados: 'idle' | 'syncing' | 'synced' | 'offline' (red) | 'error' (servidor) |
+// 'auth' (sesión terminada) | 'conflict' (otra copia más nueva en la nube).
+
+let conflict = null;
+let authLost = false;
+// Tras elegir "usar la nube" o restablecer datos, la app está a punto de recargarse con un estado
+// en memoria ya obsoleto: cualquier escritura en ese intervalo se ignora (ni local ni nube).
+let frozen = false;
+let lastNotifiedError = null;
+
 function setSyncStatus(partial) {
   syncStatus = { ...syncStatus, ...partial };
   emit('sync:status', { ...syncStatus });
 }
 
 function markSyncError(error) {
-  setSyncStatus({ state: 'error', lastError: error });
-  emit('sync:error', error);
+  if (isAuthError(error)) {
+    stopUploads();
+    authLost = true;
+    setSyncStatus({ state: 'auth', pending: 0, lastError: error });
+    if (lastNotifiedError !== 'auth') emit('sync:auth', error);
+    lastNotifiedError = 'auth';
+    return;
+  }
+  const state = isNetworkError(error) ? 'offline' : 'error';
+  setSyncStatus({ state, lastError: error });
+  // Un aviso por racha de fallos (no un toast por cada reintento).
+  if (lastNotifiedError !== state) emit('sync:error', error);
+  lastNotifiedError = state;
 }
 
-async function deleteRemoteNow(userId) {
-  if (!userId) return;
-  const { error } = await supabase.from('app_data').delete().eq('user_id', userId);
+// ---------- Acceso remoto ----------
+
+// Sin sesión válida, supabase-js mandaría la petición como `anon`: RLS devolvería 0 filas y eso
+// se confundiría con "no hay datos" o con un conflicto. Por eso se verifica antes de cada uso.
+async function ensureSession(userId) {
+  const { data, error } = await supabase.auth.getSession();
   if (error) throw error;
+  const session = data?.session;
+  if (!session || session.user?.id !== userId) {
+    throw syncError('La sesión terminó o pertenece a otro usuario.', { isAuthError: true });
+  }
 }
 
 async function readRemote(userId = currentUserId) {
   if (!userId) return null;
-  const { data, error } = await supabase
+  await ensureSession(userId);
+  const { data, error, status } = await supabase
     .from('app_data')
-    .select('doc')
+    .select('doc, updated_at')
     .eq('user_id', userId)
     .maybeSingle();
-  if (error) throw error;
-  return data ? data.doc : null;
+  if (error) throw remoteError(error, status);
+  return data ? { doc: data.doc, updatedAt: data.updated_at } : null;
 }
 
-async function writeRemoteNow(document, userId) {
-  if (!userId) return;
-  const { error } = await supabase
+async function readRemoteUpdatedAt(userId = currentUserId) {
+  if (!userId) return null;
+  await ensureSession(userId);
+  const { data, error, status } = await supabase
     .from('app_data')
-    .upsert({ user_id: userId, doc: document, updated_at: new Date().toISOString() });
-  if (error) throw error;
+    .select('updated_at')
+    .eq('user_id', userId)
+    .maybeSingle();
+  if (error) throw remoteError(error, status);
+  return data ? data.updated_at : null;
 }
 
+async function deleteRemoteNow(userId) {
+  if (!userId) return;
+  await ensureSession(userId);
+  const { error, status } = await supabase.from('app_data').delete().eq('user_id', userId);
+  if (error) throw remoteError(error, status);
+}
+
+/** Escritura condicional. Devuelve el `updated_at` del servidor o lanza `isConflict`. */
+async function writeRemoteNow(document, userId) {
+  await ensureSession(userId);
+  const force = meta.forceNext;
+  const base = meta.baseUpdatedAt;
+  const updatedAt = nextUpdatedAt(base);
+  const attempts = Array.isArray(meta.attempts) ? meta.attempts : [];
+  persistMeta({ attempts: [...attempts, updatedAt].slice(-10) });
+
+  const table = supabase.from('app_data');
+  let request;
+  if (force) {
+    request = table.upsert({ user_id: userId, doc: document, updated_at: updatedAt });
+  } else if (base) {
+    request = table
+      .update({ doc: document, updated_at: updatedAt })
+      .eq('user_id', userId)
+      .eq('updated_at', base);
+  } else {
+    request = table.insert({ user_id: userId, doc: document, updated_at: updatedAt });
+  }
+  const { data, error, status } = await request.select('updated_at');
+  if (error) {
+    // Insert sobre una fila que ya existe = alguien guardó primero (conflicto, no error).
+    if (!force && !base && (error.code === '23505' || Number(status) === 409)) {
+      throw syncError('Ya existen datos en la nube.', { isConflict: true });
+    }
+    throw remoteError(error, status);
+  }
+  const row = Array.isArray(data) ? data[0] : data;
+  if (!row) throw syncError('Los datos de la nube cambiaron desde la última lectura.', { isConflict: true });
+  return row.updated_at;
+}
+
+// ---------- Conflictos ----------
+
+function enterConflict(remote) {
+  stopUploads();
+  const key = meta.conflictKey || `${conflictKeyPrefix()}${Date.now()}`;
+  const copySaved = saveConflictCopy(key, 'dispositivo', doc, doc?.lastUpdated);
+  persistMeta({ dirty: true, conflictKey: key });
+  conflict = {
+    remoteDoc: remote?.doc ?? null,
+    remoteUpdatedAt: remote?.updatedAt ?? null,
+    copyKey: key,
+    copySaved,
+  };
+  setSyncStatus({ state: 'conflict', pending: 0, lastError: null });
+  emit('sync:conflict', StorageService.getConflict());
+}
+
+// ---------- Cola de subida (serial + debounce) ----------
 // Las escrituras a Supabase se encadenan en orden de llegada (no se disparan en paralelo). Sin
-// esto, dos mutaciones seguidas (ej. editar cantidad y luego precio) podían viajar como dos
-// peticiones concurrentes y, si la más vieja respondía DESPUÉS que la más nueva, terminaba
-// sobrescribiendo el cambio más reciente con uno desactualizado — bug real detectado por el
-// usuario ("a veces no se guardan los datos que voy generando"). Cada escritura sigue mandando
-// el documento COMPLETO más reciente en el momento en que le toca su turno (no un diff), así que
-// encadenarlas garantiza que la última en encolarse sea también la última en aplicarse.
+// esto, dos subidas seguidas podían viajar concurrentes y la más vieja terminar sobrescribiendo
+// a la más nueva — bug real detectado por el usuario ("a veces no se guardan los datos que voy
+// generando"). Cada subida manda el documento COMPLETO más reciente en el momento de encolarse,
+// así que la última en encolarse es la última en aplicarse. Además, cada subida usa como versión
+// base el `updated_at` que devolvió la anterior (por eso deben ser seriales).
 let remoteWriteQueue = Promise.resolve();
 let pendingRemoteOperations = 0;
-let queueHasFailure = false;
+let debounceTimer = null;
+let pendingJson = null; // documento más reciente todavía no encolado
+
+function canUpload() {
+  return Boolean(currentUserId) && !conflict && !authLost && !frozen;
+}
+
+function pendingCount() {
+  return pendingRemoteOperations + (debounceTimer || pendingJson !== null ? 1 : 0);
+}
+
+function stopUploads() {
+  if (debounceTimer) clearTimeout(debounceTimer);
+  debounceTimer = null;
+  pendingJson = null;
+}
+
+function settleQueue(error) {
+  if (conflict) { setSyncStatus({ state: 'conflict', pending: 0 }); return; }
+  if (authLost) { setSyncStatus({ state: 'auth', pending: 0 }); return; }
+  if (error) {
+    setSyncStatus({ pending: pendingCount() });
+    markSyncError(error);
+    return;
+  }
+  if (pendingCount() === 0) {
+    persistMeta({ dirty: false });
+    lastNotifiedError = null;
+    setSyncStatus({ state: 'synced', pending: 0, lastSyncedAt: new Date().toISOString(), lastError: null });
+  } else {
+    setSyncStatus({ state: 'syncing', pending: pendingCount() });
+  }
+}
 
 function enqueueRemote(operation) {
-  if (!currentUserId) return Promise.resolve();
-
-  if (pendingRemoteOperations === 0) queueHasFailure = false;
   pendingRemoteOperations += 1;
-  setSyncStatus({ state: 'syncing', pending: pendingRemoteOperations, lastError: null });
+  setSyncStatus({ state: 'syncing', pending: pendingCount(), lastError: null });
 
   const run = remoteWriteQueue.then(operation);
-  // Nunca dejar la cadena "rota" por un rechazo: si esta escritura falla, la siguiente debe
-  // poder intentarlo de todos modos.
+  // Nunca dejar la cadena "rota" por un rechazo: la siguiente operación debe poder intentarlo.
   remoteWriteQueue = run.catch(() => {});
 
   return run.then((result) => {
     pendingRemoteOperations -= 1;
-    if (pendingRemoteOperations === 0) {
-      setSyncStatus({
-        state: queueHasFailure ? 'error' : 'synced',
-        pending: 0,
-        lastSyncedAt: queueHasFailure ? syncStatus.lastSyncedAt : new Date().toISOString(),
-      });
-    } else {
-      setSyncStatus({ pending: pendingRemoteOperations });
-    }
+    settleQueue(null);
     return result;
   }, (error) => {
     pendingRemoteOperations -= 1;
-    queueHasFailure = true;
-    setSyncStatus({
-      state: pendingRemoteOperations === 0 ? 'error' : 'syncing',
-      pending: pendingRemoteOperations,
-      lastError: error,
-    });
+    console.error('StorageService: no se pudo sincronizar con Supabase', error);
+    settleQueue(error);
     throw error;
   });
 }
 
-function writeRemote(document) {
+async function uploadJson(json, userId, retried = false) {
+  // La situación pudo cambiar mientras esta subida esperaba turno (conflicto, sesión, usuario).
+  if (userId !== currentUserId || !canUpload()) return 'skipped';
+  const document = JSON.parse(json);
+  try {
+    const updatedAt = await writeRemoteNow(document, userId);
+    persistMeta({ baseUpdatedAt: updatedAt, forceNext: false, seedOnly: false, attempts: [] });
+    return 'uploaded';
+  } catch (error) {
+    if (!error.isConflict) throw error;
+    const remote = await readRemote(userId);
+    // Nuestra escritura anterior SÍ llegó pero se perdió la respuesta: no es conflicto.
+    if (remote && !retried && isOwnAttempt(remote.updatedAt)) {
+      persistMeta({ baseUpdatedAt: remote.updatedAt });
+      return uploadJson(json, userId, true);
+    }
+    if (remote && sameDocument(remote.doc, document)) {
+      persistMeta({ baseUpdatedAt: remote.updatedAt, forceNext: false, seedOnly: false, attempts: [] });
+      return 'uploaded';
+    }
+    enterConflict(remote);
+    return 'conflict';
+  }
+}
+
+/** Encola YA el documento pendiente (si hay) y devuelve una promesa que nunca rechaza. */
+function flushPending() {
+  if (debounceTimer) { clearTimeout(debounceTimer); debounceTimer = null; }
+  if (pendingJson === null || !canUpload()) return remoteWriteQueue;
+  const json = pendingJson;
   const userId = currentUserId;
-  return enqueueRemote(() => writeRemoteNow(document, userId));
+  pendingJson = null;
+  return enqueueRemote(() => uploadJson(json, userId)).catch(() => {});
+}
+
+function scheduleUpload() {
+  if (!canUpload()) return;
+  if (debounceTimer) clearTimeout(debounceTimer);
+  debounceTimer = setTimeout(() => {
+    debounceTimer = null;
+    flushPending();
+  }, UPLOAD_DEBOUNCE_MS);
+  setSyncStatus({ state: 'syncing', pending: pendingCount(), lastError: null });
 }
 
 function deleteRemote() {
@@ -190,19 +544,79 @@ function deleteRemote() {
   return enqueueRemote(() => deleteRemoteNow(userId));
 }
 
-// Firma síncrona preservada (todos los llamadores existentes —State.setCollection/setSettings,
-// init(), clear()— no esperan una promesa): la caché local se escribe de inmediato, la nube se
-// sincroniza en segundo plano.
+// Firma síncrona preservada (State.setCollection/setSettings, init(), clear() no esperan una
+// promesa): la caché local y la bandera `dirty` se escriben de inmediato; la nube se sincroniza
+// en segundo plano tras UPLOAD_DEBOUNCE_MS de inactividad. El JSON se serializa UNA vez y esa
+// instantánea es la que se sube, así un reset que reasigna `doc` no altera una subida pendiente.
 function writeRaw(document) {
-  const ok = writeLocalCache(document);
-  // Cada operación remota recibe una instantánea propia. Así, un reset que reasigna `doc` no
-  // puede convertir accidentalmente una escritura pendiente en un documento distinto.
-  const snapshot = JSON.parse(JSON.stringify(document));
-  writeRemote(snapshot).catch((error) => {
-    console.error('StorageService: no se pudo sincronizar con Supabase', error);
-    markSyncError(error);
-  });
+  if (frozen) return true;
+  let json;
+  try {
+    json = JSON.stringify(document);
+  } catch (error) {
+    console.error('StorageService: no se pudo serializar el documento', error);
+    return false;
+  }
+  const ok = writeLocalJson(json);
+  persistMeta({ dirty: true, seedOnly: false });
+  if (canUpload()) {
+    pendingJson = json;
+    scheduleUpload();
+  } else {
+    // Conflicto o sesión terminada: solo local. Se re-emite el estado para refrescar la UI.
+    setSyncStatus({});
+  }
   return ok;
+}
+
+// ---------- Reintentos y avisos (ciclo de vida de la página) ----------
+
+function retryUpload() {
+  if (!doc || !meta.dirty || !canUpload() || pendingRemoteOperations > 0) return;
+  if (pendingJson === null) pendingJson = JSON.stringify(doc);
+  flushPending();
+}
+
+async function checkRemoteChanges() {
+  if (!currentUserId || !doc || meta.dirty || !canUpload() || pendingCount() > 0) return;
+  try {
+    const remoteAt = await readRemoteUpdatedAt(currentUserId);
+    if (meta.dirty || pendingCount() > 0 || conflict) return; // cambió mientras se consultaba
+    const base = meta.baseUpdatedAt;
+    const changed = remoteAt ? !sameInstant(remoteAt, base) : Boolean(base);
+    if (changed) emit('sync:remote-changed', { source: 'device' });
+    else if (syncStatus.state === 'offline' || syncStatus.state === 'error') {
+      lastNotifiedError = null;
+      setSyncStatus({ state: 'synced', lastError: null });
+    }
+  } catch (error) {
+    if (isAuthError(error)) markSyncError(error);
+  }
+}
+
+function onResume() {
+  if (!currentUserId || !doc) return;
+  if (meta.dirty) retryUpload();
+  else checkRemoteChanges();
+}
+
+let lifecycleInstalled = false;
+function installLifecycleHandlers() {
+  if (lifecycleInstalled || typeof window === 'undefined' || typeof document === 'undefined') return;
+  lifecycleInstalled = true;
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushPending();
+    else onResume();
+  });
+  window.addEventListener('pagehide', () => { flushPending(); });
+  window.addEventListener('online', onResume);
+  // Otra pestaña del mismo navegador cambió la caché o los metadatos de este usuario.
+  window.addEventListener('storage', (event) => {
+    if (!currentUserId) return;
+    if (event.key === scopedStorageKey() || event.key === metaStorageKey()) {
+      emit('sync:remote-changed', { source: 'tab' });
+    }
+  });
 }
 
 // Cadena de migraciones de esquema (infraestructura de V2-0, ver docs/v2-roadmap.md).
@@ -338,6 +752,27 @@ function migrateV6ToV7(doc) {
   return { ...doc, expensePayments: doc.expensePayments || [] };
 }
 
+/** Tanda 4 (exactitud financiera): la categoría de mandado deja de resolverse por nombre y pasa a
+ * `settings.mandadoCategoryId`. Backfill puro: si el documento todavía no tiene ese setting, se
+ * busca UNA vez la categoría de gasto llamada "mandado" (sin distinguir mayúsculas/espacios),
+ * que es exactamente lo que hacía la app hasta ahora; si no existe, null. Si ya hay un valor
+ * (incluido null explícito), se respeta. `endDate` de Income/Expense es opcional (ausente =
+ * sin fin), así que `incomes`/`expenses` pasan sin cambios. Nunca muta `doc`. */
+function migrateV7ToV8(doc) {
+  const settings = doc.settings && typeof doc.settings === 'object' ? doc.settings : {};
+  if (settings.mandadoCategoryId !== undefined) {
+    return { ...doc, settings: { ...settings }, incomes: doc.incomes || [], expenses: doc.expenses || [] };
+  }
+  const mandado = (doc.expenseCategories || [])
+    .find((category) => typeof category?.name === 'string' && category.name.trim().toLowerCase() === 'mandado');
+  return {
+    ...doc,
+    settings: { ...settings, mandadoCategoryId: mandado ? mandado.id : null },
+    incomes: doc.incomes || [],
+    expenses: doc.expenses || [],
+  };
+}
+
 const MIGRATIONS = {
   1: migrateV1ToV2,
   2: migrateV2ToV3,
@@ -345,6 +780,7 @@ const MIGRATIONS = {
   4: migrateV4ToV5,
   5: migrateV5ToV6,
   6: migrateV6ToV7,
+  7: migrateV7ToV8,
 };
 
 /** Aplica, en orden, solo las migraciones pendientes (version actual -> CURRENT_VERSION).
@@ -389,6 +825,9 @@ function isValidBackupShape(json) {
 }
 
 let doc = null;
+// true si la última lectura remota de load() falló (red/sesión): init() no debe subir un seed
+// sin haber confirmado que la nube está vacía.
+let lastLoadRemoteFailed = false;
 
 const StorageService = {
   /** Fase 1 Supabase: debe llamarse (app.js, tras un login exitoso) antes de load()/init() —
@@ -397,8 +836,13 @@ const StorageService = {
   setUserId(userId) {
     const nextUserId = userId || null;
     if (currentUserId === nextUserId) return;
+    stopUploads();
     currentUserId = nextUserId;
     doc = null;
+    conflict = null;
+    authLost = false;
+    frozen = false;
+    lastNotifiedError = null;
     syncStatus = {
       state: 'idle',
       pending: 0,
@@ -406,37 +850,102 @@ const StorageService = {
       lastError: null,
     };
     migrateLegacyLocalCache(currentUserId);
+    meta = readMeta();
   },
 
-  /** Carga el documento. La nube es la fuente de verdad: si hay sesión y responde, se usa ese
-   * documento (y se refresca la caché local). Si no hay sesión o falla la red, se recurre a la
-   * caché local para que la app siga siendo utilizable sin conexión. Devuelve null si no existe
-   * ningún dato en ningún lado todavía. Si `migrate()` transformó el documento, el resultado se
-   * persiste de inmediato (mismo motivo que antes: evita re-migrar y generar ids nuevos en cada
-   * carga sin mutaciones del usuario). */
+  /** Carga el documento combinando nube + caché local + metadatos (ver encabezado):
+   * - Sin nube y sin caché → null (init() siembra).
+   * - Nube OK y sin cambios locales pendientes → nube (y se refresca la caché).
+   * - Nube OK y cambios locales pendientes: si nadie más escribió (updated_at === base) gana el
+   *   local y se sube; si alguien escribió → CONFLICTO (copia local guardada, el usuario decide).
+   * - Nube inaccesible → caché local, sin subir nada.
+   * Si `migrate()` transformó el documento, el resultado se persiste (evita re-migrar y generar
+   * ids nuevos en cada carga). */
   async load() {
-    let raw = null;
-    let fromRemote = false;
-    if (currentUserId) {
+    conflict = null;
+    meta = readMeta();
+    const cached = readLocalCache();
+    let remote = null;
+    lastLoadRemoteFailed = false;
+    if (currentUserId && !authLost) {
       try {
-        raw = await readRemote();
-        fromRemote = raw !== null;
+        remote = await readRemote();
       } catch (error) {
+        lastLoadRemoteFailed = true;
         console.error('StorageService: no se pudo leer Supabase, se usa la caché local', error);
         markSyncError(error);
       }
+    } else {
+      lastLoadRemoteFailed = Boolean(currentUserId);
     }
-    if (!raw) raw = readLocalCache();
-    if (!raw) { doc = null; return null; }
+
+    let raw = null;
+    let upload = false;
+    let conflictWith = null;
+    let fromCloud = false;
+
+    if (lastLoadRemoteFailed || !currentUserId) {
+      raw = cached; // nunca se sube en este caso (podría pisar datos más nuevos de otro equipo)
+    } else if (remote) {
+      const ownLostWrite = isOwnAttempt(remote.updatedAt);
+      if (!cached || !meta.dirty || meta.seedOnly) {
+        raw = remote.doc;
+        fromCloud = true;
+      } else if (meta.forceNext || sameInstant(remote.updatedAt, meta.baseUpdatedAt) || ownLostWrite) {
+        if (ownLostWrite) persistMeta({ baseUpdatedAt: remote.updatedAt });
+        raw = cached;
+        upload = true;
+      } else if (sameDocument(remote.doc, cached)) {
+        raw = remote.doc;
+        fromCloud = true;
+      } else {
+        raw = cached;
+        conflictWith = remote;
+      }
+    } else if (!cached) {
+      persistMeta({ ...defaultMeta() });
+    } else if (meta.dirty || !meta.baseUpdatedAt || meta.forceNext) {
+      // Primer guardado (o instalación previa a esta versión): la caché local sube con insert.
+      persistMeta({ baseUpdatedAt: null });
+      raw = cached;
+      upload = true;
+    } else {
+      // Ya habíamos sincronizado y la fila desapareció: otro dispositivo restableció los datos.
+      raw = cached;
+      conflictWith = { doc: null, updatedAt: null };
+    }
+
+    if (fromCloud) {
+      persistMeta({
+        baseUpdatedAt: remote.updatedAt, dirty: false, forceNext: false, seedOnly: false, attempts: [],
+      });
+    }
+
+    if (!raw) {
+      doc = null;
+      installLifecycleHandlers();
+      return null;
+    }
 
     const migrated = migrate(raw);
     doc = migrated;
-    if (migrated.version !== raw.version) writeRaw(migrated);
-    else if (!fromRemote) {
+    const changedByMigration = migrated.version !== raw.version;
+
+    if (conflictWith) {
       writeLocalCache(migrated);
-      writeRemote(migrated).catch((error) => markSyncError(error));
+      enterConflict(conflictWith);
+    } else if (lastLoadRemoteFailed || !currentUserId) {
+      // Sin confirmar la nube: solo se refresca la caché; `dirty` queda como estaba.
+      if (changedByMigration) writeLocalCache(migrated);
+    } else if (upload || changedByMigration) {
+      writeRaw(migrated);
+      flushPending();
+    } else {
+      writeLocalCache(migrated);
+      lastNotifiedError = null;
+      setSyncStatus({ state: 'synced', pending: 0, lastSyncedAt: new Date().toISOString(), lastError: null });
     }
-    else writeLocalCache(migrated);
+    installLifecycleHandlers();
     return doc;
   },
 
@@ -450,14 +959,20 @@ const StorageService = {
     if (loaded) return loaded;
     const seeded = { ...emptyDocument(), ...seedFactory(), version: 1 };
     doc = { ...migrate(seeded), lastUpdated: new Date().toISOString() };
+    if (lastLoadRemoteFailed) {
+      // No se pudo confirmar que la nube esté vacía (sin red, primer uso en este equipo): el
+      // seed queda solo local y marcado `seedOnly`, para que nunca pise datos reales remotos.
+      writeLocalCache(doc);
+      persistMeta({ dirty: false, seedOnly: true, baseUpdatedAt: null });
+      return doc;
+    }
     writeRaw(doc);
+    flushPending();
     return doc;
   },
 
-  // `load()`/`init()` ahora son async y siempre se esperan (await) en el bootstrap antes de
-  // montar cualquier módulo — para cuando get()/getSettings() se llaman, `doc` ya está
-  // poblado. Ya no se dispara una recarga perdida aquí (antes era sync; con Supabase sería
-  // una promesa que nadie espera, dejando `doc` en null para esta llamada igual).
+  // `load()`/`init()` son async y siempre se esperan (await) en el bootstrap antes de montar
+  // cualquier módulo — para cuando get()/getSettings() se llaman, `doc` ya está poblado.
   get(collection) {
     return doc ? doc[collection] : undefined;
   },
@@ -491,8 +1006,14 @@ const StorageService = {
   },
 
   async clear() {
+    const userId = currentUserId;
+    // Cualquier subida pendiente se descarta (no se "vacía" antes): el documento va a borrarse.
+    stopUploads();
+    conflict = null;
     doc = emptyDocument();
     removeLocalCache();
+    removeMetaAndConflictCopies(userId);
+    meta = defaultMeta();
     // BUG real corregido (ver docs/decisions.md): subir un documento VACÍO a la nube hacía que
     // el próximo load() lo encontrara como "ya hay datos, son 0 de todo" en vez de "no hay
     // nada" — eso impedía que init() volviera a sembrar los datos de ejemplo tras un reset,
@@ -500,14 +1021,19 @@ const StorageService = {
     // (en vez de vaciarla) hace que el próximo load()/init() la trate como ausente, igual que
     // el caso de un usuario nuevo, y sí reseeding.
     // El borrado entra en la misma cola que las escrituras. De esta forma no puede ser
-    // sobrescrito por una mutación que ya estaba esperando en segundo plano.
+    // sobrescrito por una subida que ya estaba en curso.
     try {
       await deleteRemote();
+      frozen = true; // la UI recarga enseguida para volver a sembrar
       return true;
     } catch (error) {
       console.error('StorageService: no se pudieron eliminar los datos remotos', error);
-      markSyncError(error);
       return false;
+    } finally {
+      // settleQueue pudo re-crear los metadatos al terminar la cola: se eliminan de nuevo para
+      // que el próximo load() trate esta instalación como nueva (sin base ni cambios).
+      removeMetaAndConflictCopies(userId);
+      meta = defaultMeta();
     }
   },
 
@@ -515,6 +1041,9 @@ const StorageService = {
     return doc ? JSON.parse(JSON.stringify(doc)) : null;
   },
 
+  /** El usuario ya confirmó en Configuración que el respaldo reemplaza todo: la siguiente subida
+   * sobrescribe la nube sin control de versión (forceNext, persistido por si se recarga antes de
+   * terminar) y se encola de inmediato. Quien llama debe esperar `flush()` antes de recargar. */
   importData(json) {
     if (!isValidBackupShape(json)) {
       throw new Error('Respaldo inválido: la versión o la estructura no son compatibles con esta app.');
@@ -523,8 +1052,80 @@ const StorageService = {
     // los datos existentes quedan intactos.
     doc = migrate(json);
     doc.lastUpdated = new Date().toISOString();
+    conflict = null;
+    persistMeta({ forceNext: true, conflictKey: null, seedOnly: false });
     writeRaw(doc);
+    flushPending();
     return doc;
+  },
+
+  /** Sube ya lo pendiente (sin esperar el debounce) y espera a que la cola termine. Nunca
+   * rechaza. Devuelve true si no quedó nada sin subir. */
+  async flush() {
+    await flushPending();
+    await remoteWriteQueue;
+    return !meta.dirty && !conflict;
+  },
+
+  /** Información del conflicto vigente (o null) para el diálogo de resolución. */
+  getConflict() {
+    if (!conflict) return null;
+    return {
+      remoteDoc: conflict.remoteDoc ? JSON.parse(JSON.stringify(conflict.remoteDoc)) : null,
+      remoteUpdatedAt: conflict.remoteUpdatedAt,
+      remoteLastUpdated: conflict.remoteDoc?.lastUpdated ?? null,
+      localDoc: this.exportData(),
+      localLastUpdated: doc?.lastUpdated ?? null,
+      copyKey: conflict.copyKey,
+      copySaved: conflict.copySaved,
+    };
+  },
+
+  /** choice:
+   * - 'cloud': descarta la versión local (queda su copia de conflicto) y deja la caché con la
+   *   versión de la nube. Devuelve { reload: true }: quien llama debe recargar la app.
+   * - 'local': la versión de este dispositivo sobrescribe la nube (la de la nube queda como
+   *   copia de conflicto). Si alguien vuelve a escribir entretanto, habrá un nuevo conflicto.
+   * - 'later': no cambia nada (sigue en conflicto, guardando solo local). */
+  async resolveConflict(choice) {
+    if (!conflict) return { ok: true, reload: false };
+    const current = conflict;
+    if (choice === 'cloud') {
+      const copySaved = saveConflictCopy(current.copyKey, 'dispositivo', doc, doc?.lastUpdated);
+      stopUploads();
+      if (current.remoteDoc) {
+        writeLocalCache(current.remoteDoc);
+        persistMeta({
+          baseUpdatedAt: current.remoteUpdatedAt, dirty: false, forceNext: false, conflictKey: null, seedOnly: false,
+        });
+      } else {
+        // La nube fue restablecida: sin caché ni base, la próxima carga vuelve a sembrar.
+        removeLocalCache();
+        persistMeta({ ...defaultMeta() });
+      }
+      conflict = null;
+      frozen = true;
+      setSyncStatus({ state: 'synced', pending: 0, lastError: null });
+      return { ok: true, reload: true, copySaved };
+    }
+    if (choice === 'local') {
+      if (current.remoteDoc) {
+        saveConflictCopy(current.copyKey, 'nube', current.remoteDoc, current.remoteUpdatedAt);
+      }
+      persistMeta({ baseUpdatedAt: current.remoteUpdatedAt, dirty: true, conflictKey: null });
+      conflict = null;
+      if (doc) pendingJson = JSON.stringify(doc);
+      await this.flush();
+      return { ok: !conflict, reload: false };
+    }
+    return { ok: true, reload: false };
+  },
+
+  /** La sesión terminó (cerrada aquí o en otra pestaña, o expiró sin poder renovarse): se
+   * detienen las subidas; los cambios siguen guardándose localmente con `dirty`. */
+  handleSessionEnded() {
+    if (authLost) return;
+    markSyncError(syncError('La sesión terminó.', { isAuthError: true }));
   },
 
   getLastUpdated() {
@@ -532,7 +1133,7 @@ const StorageService = {
   },
 
   getSyncStatus() {
-    return { ...syncStatus };
+    return { ...syncStatus, dirty: Boolean(meta.dirty) };
   },
 };
 
