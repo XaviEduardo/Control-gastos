@@ -1,0 +1,391 @@
+// "Armar mandado" (T7): el catálogo con checkboxes — marcar = agregar a la lista abierta,
+// desmarcar = quitar, stepper − / + para la cantidad. AUTO-SAVE: cada acción llama a
+// groceryListBuilderService y persiste al instante. Solo se actualiza la fila tocada y la barra
+// inferior (sin repintar toda la pantalla: se conservan scroll y foco). Sin cálculos aquí.
+
+import State from '../../core/state.js';
+import GroceryListRepository from './grocery-list.repository.js';
+import { createCategoryRepository } from '../shared/category-repository.js';
+import { frequentProductIds } from '../../services/groceryService.js';
+import {
+  catalogEntries, catalogEntry, hasCatalog, ensureOpenList, setListItemQuantity, repeatLastList,
+  shoppingProgress, quantityStep, createProductWithVariant,
+} from '../../services/groceryListBuilderService.js';
+import { renderEmptyState } from '../../components/empty-state.js';
+import { openModal } from '../../components/modal.js';
+import { showToast } from '../../components/toast.js';
+import { navigateTo } from '../../core/router.js';
+import { formatMoney } from '../../core/currency.js';
+import { escapeHtml } from '../../core/validators.js';
+import { UNIT_OPTIONS } from './units.js';
+
+const categoryRepo = createCategoryRepository('groceryCategories');
+const unitLabel = (value) => UNIT_OPTIONS.find((u) => u.value === value)?.label || value;
+const formatQty = (q) => (Number.isInteger(q) ? String(q) : String(Math.round(q * 100) / 100));
+
+export function renderGroceryBuilderModule(container) {
+  document.body.classList.add('has-bottom-bar');
+  const view = { search: '', categoryId: 'all' };
+  let listId = ensureOpenList({ preferId: State.getSettings().selectedGroceryListId, create: false })?.id || null;
+
+  const root = document.createElement('div');
+  root.className = 'module-view builder';
+  container.appendChild(root);
+
+  function currentList() {
+    return listId ? GroceryListRepository.getById(listId) : null;
+  }
+
+  // Crea la lista recién al primer producto marcado (abrir la pantalla no genera listas vacías).
+  function requireList() {
+    const list = ensureOpenList({ preferId: listId || State.getSettings().selectedGroceryListId });
+    if (list.id !== listId) {
+      listId = list.id;
+      refreshListName();
+    }
+    if (State.getSettings().selectedGroceryListId !== list.id) State.setSettings({ selectedGroceryListId: list.id });
+    return list;
+  }
+
+  function render() {
+    root.innerHTML = '';
+    if (!hasCatalog()) {
+      root.appendChild(renderTitleOnly());
+      root.appendChild(renderEmptyState({
+        icon: '🧺',
+        title: 'Tu catálogo está vacío',
+        message: 'Agrega o importa los productos que sueles comprar; después solo los marcas aquí.',
+        actionLabel: 'Ir al catálogo',
+        onAction: () => navigateTo('/mandado/productos'),
+      }));
+      return;
+    }
+    const body = document.createElement('div');
+    body.className = 'builder-body';
+    root.append(renderHead(), body, renderBar());
+    refreshListName();
+    refreshBody();
+    refreshBar();
+  }
+
+  function renderTitleOnly() {
+    const wrap = document.createElement('div');
+    wrap.className = 'dashboard-header mb-md';
+    wrap.innerHTML = '<div class="dashboard-header__eyebrow">Mandado</div><h2 class="dashboard-header__title">Armar mandado</h2>';
+    return wrap;
+  }
+
+  // ---------- Encabezado sticky: lista, repetir, búsqueda y chips ----------
+  function renderHead() {
+    const head = document.createElement('div');
+    head.className = 'builder-head';
+
+    const top = document.createElement('div');
+    top.className = 'builder-head__top';
+    const name = document.createElement('div');
+    name.className = 'builder-head__list';
+    name.dataset.listName = '1';
+    top.appendChild(name);
+
+    const hasClosed = GroceryListRepository.list().some((l) => l.status === 'closed');
+    if (hasClosed) {
+      const repeatBtn = document.createElement('button');
+      repeatBtn.type = 'button';
+      repeatBtn.className = 'btn btn--ghost';
+      repeatBtn.textContent = 'Repetir último mandado';
+      repeatBtn.addEventListener('click', handleRepeat);
+      top.appendChild(repeatBtn);
+    }
+
+    const search = document.createElement('input');
+    search.type = 'search';
+    search.className = 'builder-search';
+    search.placeholder = 'Buscar en tu catálogo...';
+    search.setAttribute('aria-label', 'Buscar producto');
+    search.autocomplete = 'off';
+    search.value = view.search;
+    search.addEventListener('input', () => { view.search = search.value; refreshBody(); });
+
+    const chips = document.createElement('div');
+    chips.className = 'chip-row';
+    chips.setAttribute('role', 'group');
+    chips.setAttribute('aria-label', 'Filtrar por categoría');
+    const options = [{ id: 'all', name: 'Todos' }];
+    if (frequentProductIds().size) options.push({ id: 'frequent', name: 'Frecuentes' });
+    options.push(...categoryRepo.list({ includeInactive: false }).map((c) => ({ id: c.id, name: c.name })));
+    options.forEach((opt) => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = `chip${view.categoryId === opt.id ? ' chip--active' : ''}`;
+      chip.setAttribute('aria-pressed', String(view.categoryId === opt.id));
+      chip.textContent = opt.name;
+      chip.addEventListener('click', () => {
+        view.categoryId = opt.id;
+        chips.querySelectorAll('.chip').forEach((el) => {
+          const on = el === chip;
+          el.classList.toggle('chip--active', on);
+          el.setAttribute('aria-pressed', String(on));
+        });
+        refreshBody();
+      });
+      chips.appendChild(chip);
+    });
+
+    head.append(top, search, chips);
+    return head;
+  }
+
+  function refreshListName() {
+    const el = root.querySelector('[data-list-name]');
+    if (!el) return;
+    const list = currentList();
+    el.innerHTML = list
+      ? `<span class="text-muted">Lista</span> <strong>${escapeHtml(list.name)}</strong>`
+      : '<span class="text-muted">Marca productos y se crea tu lista</span>';
+  }
+
+  // ---------- Cuerpo: grupos por categoría ----------
+  function refreshBody() {
+    const body = root.querySelector('.builder-body');
+    if (!body) return;
+    body.innerHTML = '';
+    const groups = catalogEntries({ search: view.search, categoryId: view.categoryId, listId });
+    if (!groups.length) {
+      body.appendChild(renderNoResults());
+      return;
+    }
+    groups.forEach((group) => body.appendChild(renderGroup(group)));
+  }
+
+  function renderNoResults() {
+    const term = view.search.trim();
+    const wrap = renderEmptyState({
+      icon: '🔍',
+      title: 'Sin resultados',
+      message: term ? 'Ese producto no está en tu catálogo.' : 'No hay productos en este filtro.',
+    });
+    if (term) {
+      const add = document.createElement('button');
+      add.type = 'button';
+      add.className = 'btn btn--primary mt-md';
+      add.textContent = `Agregar “${term}” al catálogo`;
+      add.addEventListener('click', () => openQuickAdd(term));
+      wrap.appendChild(add);
+    }
+    return wrap;
+  }
+
+  function renderGroup(group) {
+    const section = document.createElement('section');
+    section.className = 'builder-group';
+    section.innerHTML = `
+      <div class="builder-group__header">
+        <span class="builder-group__title">${escapeHtml(group.name)}</span>
+        <span class="badge badge--neutral" data-count></span>
+      </div>
+    `;
+    const rows = document.createElement('div');
+    rows.className = 'catalog-list';
+    group.entries.forEach((entry) => rows.appendChild(renderRow(entry)));
+    section.appendChild(rows);
+    refreshGroupCount(section);
+    return section;
+  }
+
+  function refreshGroupCount(section) {
+    const rows = section.querySelectorAll('.builder-row');
+    const checked = section.querySelectorAll('.builder-row.is-checked');
+    section.querySelector('[data-count]').textContent = `${checked.length}/${rows.length}`;
+  }
+
+  function renderRow(entry) {
+    const row = document.createElement('div');
+    row.className = 'catalog-row builder-row';
+    row.dataset.variantId = entry.variantId;
+
+    const main = document.createElement('label');
+    main.className = 'builder-row__main';
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.className = 'builder-row__check';
+    checkbox.setAttribute('aria-label', `Necesito ${entry.label}`);
+    checkbox.addEventListener('change', () => applyQuantity(entry.variantId, checkbox.checked ? 1 : 0, row));
+    const body = document.createElement('span');
+    body.className = 'catalog-row__body';
+    body.innerHTML = `
+      <span class="catalog-row__title">${escapeHtml(entry.name)}${entry.frequent ? ' <span class="badge badge--neutral">Frecuente</span>' : ''}</span>
+      <span class="catalog-row__meta">${escapeHtml([entry.detail, unitLabel(entry.unit)].filter(Boolean).join(' · '))}</span>
+    `;
+    const price = document.createElement('span');
+    price.className = 'catalog-row__price';
+    price.dataset.price = '1';
+    main.append(checkbox, body, price);
+
+    const stepper = document.createElement('div');
+    stepper.className = 'builder-stepper';
+    stepper.innerHTML = `
+      <button type="button" class="btn btn--ghost btn--icon" data-step="-1" aria-label="Menos ${escapeHtml(entry.name)}">−</button>
+      <span class="builder-stepper__qty" data-qty aria-live="polite"></span>
+      <button type="button" class="btn btn--ghost btn--icon" data-step="1" aria-label="Más ${escapeHtml(entry.name)}">+</button>
+    `;
+    stepper.querySelectorAll('[data-step]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const current = catalogEntry(entry.variantId, listId);
+        const step = quantityStep(current?.unit || entry.unit);
+        const next = Math.round(((current?.inListQty || 0) + Number(btn.dataset.step) * step) * 100) / 100;
+        if (next > 0) applyQuantity(entry.variantId, next, row);
+      });
+    });
+
+    row.append(main, stepper);
+    paintRow(row, entry);
+    return row;
+  }
+
+  function paintRow(row, entry) {
+    const inList = entry.inListQty > 0;
+    row.classList.toggle('is-checked', inList);
+    row.querySelector('.builder-row__check').checked = inList;
+    row.querySelector('[data-price]').textContent = entry.suggestedPrice ? formatMoney(entry.suggestedPrice) : '';
+    const stepper = row.querySelector('.builder-stepper');
+    stepper.hidden = !inList;
+    row.querySelector('[data-qty]').textContent = `${formatQty(entry.inListQty)} ${unitLabel(entry.unit)}`;
+    row.querySelector('[data-step="-1"]').disabled = entry.inListQty - quantityStep(entry.unit) <= 0;
+  }
+
+  function applyQuantity(variantId, qty, row) {
+    const list = qty > 0 ? requireList() : currentList();
+    if (!list) return;
+    setListItemQuantity(list.id, variantId, qty);
+    const entry = catalogEntry(variantId, list.id);
+    if (entry && row?.isConnected) {
+      paintRow(row, entry);
+      refreshGroupCount(row.closest('.builder-group'));
+    }
+    refreshBar();
+  }
+
+  function handleRepeat() {
+    const list = requireList();
+    const result = repeatLastList(list.id);
+    if (!result.source) {
+      showToast('Todavía no tienes un mandado terminado para repetir.', { type: 'error' });
+      return;
+    }
+    showToast(result.added
+      ? `${result.added} producto${result.added === 1 ? '' : 's'} de "${result.source.name}" agregado${result.added === 1 ? '' : 's'}`
+      : 'Ya tenías todo lo de tu último mandado');
+    refreshBody();
+    refreshBar();
+  }
+
+  // ---------- Barra inferior ----------
+  function renderBar() {
+    const bar = document.createElement('div');
+    bar.className = 'builder-bar';
+    bar.innerHTML = `
+      <div class="builder-bar__summary" data-bar-summary aria-live="polite"></div>
+      <a class="btn btn--primary btn--lg builder-bar__btn" href="#/mandado/lista" data-go>Ir a comprar →</a>
+    `;
+    const go = bar.querySelector('[data-go]');
+    go.addEventListener('click', (event) => {
+      if (go.getAttribute('aria-disabled') === 'true') event.preventDefault();
+    });
+    return bar;
+  }
+
+  function refreshBar() {
+    const summary = root.querySelector('[data-bar-summary]');
+    const go = root.querySelector('[data-go]');
+    if (!summary || !go) return;
+    const p = shoppingProgress(currentList());
+    summary.innerHTML = `<strong>${p.total} producto${p.total === 1 ? '' : 's'}</strong> · Est. ${escapeHtml(formatMoney(p.estimatedTotal))}`;
+    const empty = p.total === 0;
+    go.setAttribute('aria-disabled', String(empty));
+    go.classList.toggle('btn--disabled', empty);
+    go.tabIndex = empty ? -1 : 0;
+  }
+
+  // ---------- Alta rápida al catálogo (cuando la búsqueda no encuentra nada) ----------
+  function openQuickAdd(name) {
+    const categories = categoryRepo.list({ includeInactive: false });
+    if (!categories.length) {
+      showToast('Primero agrega una categoría de mandado.', { type: 'error' });
+      navigateTo('/mandado/categorias');
+      return;
+    }
+    const preselect = categories.some((c) => c.id === view.categoryId) ? view.categoryId : categories[0].id;
+    const formId = `builder-quick-${Date.now()}`;
+    const form = document.createElement('form');
+    form.id = formId;
+    form.className = 'form-grid';
+    form.noValidate = true;
+    form.innerHTML = `
+      <div>
+        <label for="${formId}-name">Nombre *</label>
+        <input type="text" id="${formId}-name" name="name" autocomplete="off" value="${escapeHtml(name)}">
+      </div>
+      <div class="form-row">
+        <div>
+          <label for="${formId}-category">Categoría *</label>
+          <select id="${formId}-category" name="categoryId">${categories.map((c) => `<option value="${c.id}"${c.id === preselect ? ' selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}</select>
+        </div>
+        <div>
+          <label for="${formId}-unit">Unidad de compra</label>
+          <select id="${formId}-unit" name="unit">${UNIT_OPTIONS.map((u) => `<option value="${u.value}"${u.value === 'pza' ? ' selected' : ''}>${u.label}</option>`).join('')}</select>
+        </div>
+      </div>
+      <div>
+        <label for="${formId}-price">Precio habitual (opcional)</label>
+        <input type="number" inputmode="decimal" id="${formId}-price" name="defaultPrice" min="0" step="0.01">
+      </div>
+      <p class="form-error hidden" role="alert"></p>
+    `;
+    const footer = document.createElement('div');
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'btn btn--ghost';
+    cancel.textContent = 'Cancelar';
+    const save = document.createElement('button');
+    save.type = 'submit';
+    save.className = 'btn btn--primary';
+    save.setAttribute('form', formId);
+    save.textContent = 'Agregar y marcar';
+    footer.append(cancel, save);
+    const modal = openModal({ title: 'Agregar al catálogo', content: form, footer });
+    cancel.addEventListener('click', () => modal.close());
+
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const data = new FormData(form);
+      const errorEl = form.querySelector('.form-error');
+      const priceRaw = data.get('defaultPrice');
+      let created;
+      try {
+        if (priceRaw !== '' && !(Number(priceRaw) >= 0)) throw new Error('El precio no es válido.');
+        created = createProductWithVariant({
+          name: String(data.get('name') || '').trim(),
+          categoryId: data.get('categoryId'),
+          unit: data.get('unit'),
+          defaultPrice: priceRaw,
+        });
+      } catch (error) {
+        errorEl.textContent = error.message;
+        errorEl.classList.remove('hidden');
+        return;
+      }
+      const list = requireList();
+      setListItemQuantity(list.id, created.variant.id, 1);
+      modal.close();
+      showToast(`"${created.product.name}" agregado al catálogo y a tu lista`);
+      view.search = '';
+      const search = root.querySelector('.builder-search');
+      if (search) search.value = '';
+      refreshBody();
+      refreshBar();
+    });
+  }
+
+  render();
+  return () => document.body.classList.remove('has-bottom-bar');
+}

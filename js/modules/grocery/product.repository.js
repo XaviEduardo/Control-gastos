@@ -18,8 +18,8 @@ function findByName(name, { includeInactive = true } = {}) {
   return list({ includeInactive }).find((p) => p.name.trim().toLowerCase() === normalized);
 }
 
-function create(data) {
-  const product = {
+function build(data) {
+  return {
     id: generateId(),
     name: data.name.trim(),
     categoryId: data.categoryId,
@@ -27,8 +27,19 @@ function create(data) {
     notes: (data.notes || '').trim(),
     status: 'active',
   };
+}
+
+function create(data) {
+  const product = build(data);
   State.setCollection(COLLECTION, [...list(), product]);
   return product;
+}
+
+// Alta en lote: UN solo setCollection (un solo auto-save/sync) sin importar cuántos sean.
+function createMany(items) {
+  const created = items.map(build);
+  if (created.length) State.setCollection(COLLECTION, [...list(), ...created]);
+  return created;
 }
 
 function update(id, patch) {
@@ -41,4 +52,4 @@ function setStatus(id, status) {
   return update(id, { status });
 }
 
-export default { list, getById, findByName, create, update, setStatus };
+export default { list, getById, findByName, create, createMany, update, setStatus };

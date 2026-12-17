@@ -21,8 +21,14 @@ function getById(id) {
   return list().find((v) => v.id === id);
 }
 
-function create(data) {
-  const variant = {
+// Precio habitual opcional: Number>0 o null (nunca 0 ni NaN).
+function normalizeDefaultPrice(value) {
+  const n = Number(value);
+  return value !== null && value !== undefined && value !== '' && Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function build(data) {
+  return {
     id: generateId(),
     productId: data.productId,
     brand: (data.brand || '').trim(),
@@ -34,10 +40,22 @@ function create(data) {
     // V2-6: sugerencia opcional, nunca obligatoria — se fija por separado (ver "Preferir
     // sucursal..." en products.module.js), no como parte del alta normal de una variante.
     preferredBranchId: data.preferredBranchId || null,
+    defaultPrice: normalizeDefaultPrice(data.defaultPrice),
     status: 'active',
   };
+}
+
+function create(data) {
+  const variant = build(data);
   State.setCollection(COLLECTION, [...list(), variant]);
   return variant;
+}
+
+// Alta en lote: UN solo setCollection.
+function createMany(items) {
+  const created = items.map(build);
+  if (created.length) State.setCollection(COLLECTION, [...list(), ...created]);
+  return created;
 }
 
 // Normaliza los mismos campos que create() cuando vienen en el patch (ej. desde un
@@ -52,6 +70,7 @@ function update(id, patch) {
       ? Number(normalized.presentationAmount)
       : null;
   }
+  if ('defaultPrice' in normalized) normalized.defaultPrice = normalizeDefaultPrice(normalized.defaultPrice);
   if ('notes' in normalized) normalized.notes = (normalized.notes || '').trim();
   const items = list().map((v) => (v.id === id ? { ...v, ...normalized } : v));
   State.setCollection(COLLECTION, items);
@@ -62,4 +81,4 @@ function setStatus(id, status) {
   return update(id, { status });
 }
 
-export default { list, forProduct, getById, create, update, setStatus };
+export default { list, forProduct, getById, create, createMany, update, setStatus };

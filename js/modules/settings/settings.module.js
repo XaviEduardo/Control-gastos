@@ -16,6 +16,7 @@ import { showToast } from '../../components/toast.js';
 import { iconMarkup } from '../../components/icons.js';
 import { formatDateTime, toISODate } from '../../core/dates.js';
 import { escapeHtml } from '../../core/validators.js';
+import { navigateTo } from '../../core/router.js';
 import { renderMovementTemplatesSection } from './movement-templates-section.js';
 
 const CURRENCY_OPTIONS = [
@@ -58,6 +59,7 @@ export function renderSettingsModule(container) {
     root.append(
       renderHeader(),
       renderPreferencesSection(),
+      renderGrocerySection(),
       renderAppearanceSection(),
       renderRemindersSection(),
       renderMovementTemplatesSection({ onChange: render }),
@@ -125,6 +127,16 @@ export function renderSettingsModule(container) {
     row.querySelector('.settings-row__chevron').style.transform = 'rotate(-90deg)';
     row.addEventListener('click', onAction);
     return row;
+  }
+
+  // ---------- Mandado: accesos al catálogo (Categorías/Tiendas ya no están en el sidebar) ----------
+
+  function renderGrocerySection() {
+    return renderSection('Mandado', [
+      settingsActionRow({ icon: 'box', title: 'Catálogo de productos', subtitle: 'Alta, precios habituales e importación', onAction: () => navigateTo('/mandado/productos') }),
+      settingsActionRow({ icon: 'tag', title: 'Categorías de mandado', subtitle: 'Organiza tus productos', onAction: () => navigateTo('/mandado/categorias') }),
+      settingsActionRow({ icon: 'store', title: 'Tiendas', subtitle: 'Cadenas y sucursales', onAction: () => navigateTo('/mandado/tiendas') }),
+    ]);
   }
 
   // ---------- Preferencias ----------

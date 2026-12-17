@@ -15,8 +15,8 @@ function forList(groceryListId) {
   return all().filter((i) => i.groceryListId === groceryListId);
 }
 
-function create(data) {
-  const item = {
+function build(data) {
+  return {
     id: generateId(),
     groceryListId: data.groceryListId,
     productId: data.productId,
@@ -26,11 +26,29 @@ function create(data) {
     unit: data.unit || 'pza',
     selectedStoreId: null,
     selectedBranchId: null,
-    estimatedPrice: data.estimatedPrice !== undefined && data.estimatedPrice !== '' ? Number(data.estimatedPrice) : null,
+    estimatedPrice: data.estimatedPrice !== undefined && data.estimatedPrice !== null && data.estimatedPrice !== '' ? Number(data.estimatedPrice) : null,
     actualPrice: null,
     purchased: false,
     notes: (data.notes || '').trim(),
   };
+}
+
+function create(data) {
+  const item = build(data);
+  State.setCollection(COLLECTION, [...all(), item]);
+  return item;
+}
+
+// T7 ("Repetir último mandado"): alta en lote con UN solo setCollection (un solo auto-save).
+function createMany(items) {
+  const created = items.map(build);
+  if (created.length) State.setCollection(COLLECTION, [...all(), ...created]);
+  return created;
+}
+
+// T7 ("Deshacer" al quitar un item): reinserta tal cual un item quitado (mismo id/estado).
+function restore(item) {
+  if (!item || getById(item.id)) return item;
   State.setCollection(COLLECTION, [...all(), item]);
   return item;
 }
@@ -58,4 +76,4 @@ function removeByListId(groceryListId) {
   State.setCollection(COLLECTION, all().filter((item) => item.groceryListId !== groceryListId));
 }
 
-export default { getById, forList, create, update, remove, removeByListId };
+export default { getById, forList, create, createMany, restore, update, remove, removeByListId };

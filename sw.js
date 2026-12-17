@@ -3,7 +3,7 @@
 // se dejan pasar intactas sin pasar por 'respondWith' en absoluto — esta app sincroniza datos
 // reales en vivo con Supabase, así que esas peticiones NUNCA deben servirse desde caché.
 
-const CACHE_NAME = 'control-gastos-shell-v8';
+const CACHE_NAME = 'control-gastos-shell-v10';
 
 const APP_SHELL = [
   './',
@@ -73,14 +73,17 @@ const APP_SHELL = [
   './js/modules/grocery/units.js',
   './js/modules/grocery/categories.module.js',
   './js/modules/grocery/grocery-branch-section.js',
+  './js/modules/grocery/grocery-builder.module.js',
   './js/modules/grocery/grocery-item-groups.js',
   './js/modules/grocery/grocery-item-row.js',
   './js/modules/grocery/grocery-list-item-form.js',
   './js/modules/grocery/grocery-list-item.repository.js',
   './js/modules/grocery/grocery-list.module.js',
   './js/modules/grocery/grocery-list.repository.js',
+  './js/modules/grocery/product-import.js',
   './js/modules/grocery/product-variant.repository.js',
   './js/modules/grocery/products.module.js',
+  './js/modules/grocery/shopping-item-sheet.js',
   './js/modules/grocery/variant-format.js',
   './js/modules/price-comparison/comparison-level-one.js',
   './js/modules/price-comparison/comparison-level-two.js',
@@ -96,6 +99,7 @@ const APP_SHELL = [
   './js/modules/stores/store.repository.js',
   './js/modules/stores/stores.module.js',
   './js/services/comparisonService.js',
+  './js/services/groceryListBuilderService.js',
   './js/services/groceryService.js',
   './js/services/movementTemplateService.js',
   './js/services/movementSeriesService.js',

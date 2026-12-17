@@ -1,40 +1,51 @@
-// Pantalla principal de Mandado ("Mi lista"). No crea ninguna base de datos independiente:
-// lee/escribe a través de GroceryList/GroceryListItem/Product repositories y de
-// groceryService para los totales (ver docs/architecture.md, docs/decisions.md).
+// "Mi lista" (T7 — modo "En la tienda"). No calcula nada: totales/progreso/terminar vienen de
+// groceryService + groceryListBuilderService. Marcar comprado mueve SOLO esa fila a "Comprados"
+// (sin repintar la pantalla ni perder el scroll) y actualiza progreso y barra inferior. La gestión
+// de listas (nueva, editar, duplicar, cerrar/reabrir, eliminar) vive en un menú ⋮ con texto.
 
 import State from '../../core/state.js';
 import GroceryListRepository from './grocery-list.repository.js';
-import { createCategoryRepository } from '../shared/category-repository.js';
+import GroceryListItemRepository from './grocery-list-item.repository.js';
 import ExpenseRepository from '../expenses/expense.repository.js';
-import { listTotals } from '../../services/groceryService.js';
-import { getMandadoCategoryId } from '../../services/financeService.js';
+import { itemsForList } from '../../services/groceryService.js';
+import {
+  shoppingProgress, finishShopping, updateListItem, removeListItem, restoreListItem,
+} from '../../services/groceryListBuilderService.js';
 import { renderEmptyState } from '../../components/empty-state.js';
-import { ensureActionMenuOutsideClick } from '../../components/action-menu.js';
-import { iconMarkup } from '../../components/icons.js';
+import { createActionMenu, ensureActionMenuOutsideClick } from '../../components/action-menu.js';
 import { openModal } from '../../components/modal.js';
 import { confirmDialog } from '../../components/confirm-dialog.js';
 import { showToast } from '../../components/toast.js';
-import { formatMoney, formatPercent } from '../../core/currency.js';
+import { navigateTo } from '../../core/router.js';
+import { formatMoney } from '../../core/currency.js';
 import { toISODate, formatDateShort } from '../../core/dates.js';
 import { isRequired, validate, escapeHtml } from '../../core/validators.js';
 import { renderBranchSection } from './grocery-branch-section.js';
-import { renderItemsByCategory, renderFrequentProductsSection } from './grocery-item-groups.js';
+import {
+  pendingGroups, groupKeyFor, renderGroup, updateGroupHeader, renderPurchasedSection, updatePurchasedSummary,
+} from './grocery-item-groups.js';
+import { renderItemRow, describeItem } from './grocery-item-row.js';
+import { openShoppingItemSheet } from './shopping-item-sheet.js';
+import { openGroceryItemForm } from './grocery-list-item-form.js';
 
-const expenseCategoryRepo = createCategoryRepository('expenseCategories');
+const FILTERS = [
+  { id: 'pending', label: 'Pendientes' },
+  { id: 'purchased', label: 'Comprados' },
+  { id: 'all', label: 'Todo' },
+];
 
 export function renderGroceryListModule(container) {
   ensureActionMenuOutsideClick();
-  const settings = State.getSettings();
-  let selectedListId = settings.selectedGroceryListId || null;
-  // V2-3/V2-6: nada de esto es persistente (ver docs/v2-data-model.md — GroceryList.
-  // activeBranchId es lo persistente); `branchPickerOpen` controla si el picker de sucursal
-  // está expandido y `groupMode` si Mi Lista se ve por categoría o por sucursal — ambos son
-  // preferencias de esta sesión de UI, no del modelo de datos.
-  const view = { branchPickerOpen: false, groupMode: 'category' };
+  document.body.classList.add('has-bottom-bar');
+  let selectedListId = State.getSettings().selectedGroceryListId || null;
+  // Preferencias de esta sesión de UI (no del modelo de datos).
+  const view = { branchPickerOpen: false, groupMode: 'category', filter: 'all', purchasedOpen: true };
 
   const root = document.createElement('div');
-  root.className = 'module-view';
+  root.className = 'module-view shop';
   container.appendChild(root);
+
+  const handlers = { onToggle: togglePurchased, onOpen: (item) => openSheet(item.id) };
 
   function persistSelection() {
     State.setSettings({ selectedGroceryListId: selectedListId });
@@ -44,300 +55,477 @@ export function renderGroceryListModule(container) {
     return [...GroceryListRepository.list()].sort((a, b) => (b.startDate || '').localeCompare(a.startDate || ''));
   }
 
+  function currentList() {
+    return selectedListId ? GroceryListRepository.getById(selectedListId) : null;
+  }
+
   function ensureSelection(lists) {
     if (selectedListId && lists.some((l) => l.id === selectedListId)) return;
-    selectedListId = lists[0]?.id || null;
+    selectedListId = (lists.find((l) => l.status === 'open') || lists[0])?.id || null;
     persistSelection();
   }
 
+  // ---------- Render completo (solo al entrar o al cambiar de lista/estado) ----------
   function render() {
     root.innerHTML = '';
     const lists = currentLists();
     ensureSelection(lists);
+    const list = currentList();
 
-    root.appendChild(renderHeader());
-    root.appendChild(renderListSelector(lists));
-
-    if (!selectedListId) {
-      root.appendChild(renderEmptyState({
+    if (!list) {
+      root.appendChild(renderTitle());
+      const empty = renderEmptyState({
         icon: '🛒',
         title: 'Todavía no tienes listas de mandado',
-        message: 'Crea tu primera lista para empezar a organizar tus compras.',
-        actionLabel: '+ Nueva lista',
-        onAction: () => openListForm(),
-      }));
+        message: 'Marca en tu catálogo lo que necesitas y la lista se arma sola.',
+        actionLabel: 'Armar mandado',
+        onAction: () => navigateTo('/mandado/armar'),
+      });
+      const manual = document.createElement('button');
+      manual.type = 'button';
+      manual.className = 'btn btn--ghost mt-md';
+      manual.textContent = '+ Crear lista vacía';
+      manual.addEventListener('click', () => openListForm());
+      empty.appendChild(manual);
+      root.appendChild(empty);
       return;
     }
 
-    const list = GroceryListRepository.getById(selectedListId);
-    root.appendChild(renderTotalsSummary(list));
-    root.appendChild(renderBranchSection(list, view, { onChange: render }));
-    const frequentSection = renderFrequentProductsSection(list, { onChange: render });
-    if (frequentSection) root.appendChild(frequentSection);
-    root.appendChild(renderItemsByCategory(list, view, { onChange: render }));
+    root.classList.toggle('shop--closed', list.status === 'closed');
+    applyFilterClass();
+
+    const layout = document.createElement('div');
+    layout.className = 'shop-layout';
+    const main = document.createElement('div');
+    main.className = 'shop-main';
+    main.append(renderHead(list, lists), renderBranch(list), renderItems(list));
+    layout.append(main, renderBar(list));
+    root.appendChild(layout);
+    refreshEmptyHint();
+    refreshProgress();
   }
 
-  function renderHeader() {
+  function renderTitle() {
     const wrap = document.createElement('div');
     wrap.className = 'dashboard-header mb-md';
-    wrap.innerHTML = `
-      <div class="dashboard-header__eyebrow">Mandado</div>
-      <h2 class="dashboard-header__title">Mi Lista</h2>
-    `;
+    wrap.innerHTML = '<div class="dashboard-header__eyebrow">Mandado</div><h2 class="dashboard-header__title">Mi lista</h2>';
     return wrap;
   }
 
-  function renderListSelector(lists) {
-    const bar = document.createElement('div');
-    bar.className = 'card mb-md flex justify-between items-center gap-sm toolbar';
+  function applyFilterClass() {
+    FILTERS.forEach((f) => root.classList.toggle(`shop--filter-${f.id}`, view.filter === f.id));
+  }
 
-    const selectWrap = document.createElement('div');
-    selectWrap.className = 'flex items-center gap-sm';
-    selectWrap.innerHTML = '<label for="groceryListSelect" style="margin:0;">Lista</label><select id="groceryListSelect"></select>';
-    const select = selectWrap.querySelector('select');
-    select.innerHTML = lists.length
-      ? lists.map((l) => `<option value="${l.id}">${escapeHtml(l.name)}${l.status === 'closed' ? ' (completada)' : ''}</option>`).join('')
-      : '<option value="">Sin listas</option>';
-    if (selectedListId) select.value = selectedListId;
-    select.addEventListener('change', () => {
-      selectedListId = select.value || null;
-      persistSelection();
-      render();
-    });
+  // ---------- Cabecera sticky: lista, acciones, progreso, filtros ----------
+  function renderHead(list, lists) {
+    const head = document.createElement('div');
+    head.className = 'shop-head';
 
-    const actions = document.createElement('div');
-    actions.className = 'flex gap-sm';
-
-    // Solo ícono + title/aria-label (tooltip nativo en desktop, lector de pantalla en
-    // cualquier plataforma) en vez de texto: con las 4 acciones juntas, los botones con texto
-    // se salían de la pantalla en móvil (ver reporte de usuario). `.btn--icon` ya es 44×44
-    // (objetivo táctil), igual en iOS/Android que en desktop.
-    const newBtn = document.createElement('button');
-    newBtn.type = 'button';
-    newBtn.className = 'btn btn--icon btn--primary';
-    newBtn.title = 'Nueva lista';
-    newBtn.setAttribute('aria-label', 'Nueva lista');
-    newBtn.innerHTML = iconMarkup('plus', { size: 18 });
-    // V2-5: si ya existe al menos un mandado, ofrece repetirlo antes de ir directo al
-    // formulario vacío — "reducir drásticamente el trabajo" de armar cada lista desde cero.
-    newBtn.addEventListener('click', () => {
-      const existingLists = currentLists();
-      if (existingLists.length) openNewListChoice(existingLists[0]);
-      else openListForm();
-    });
-    actions.appendChild(newBtn);
-
-    if (selectedListId) {
-      const list = GroceryListRepository.getById(selectedListId);
-
-      const editBtn = document.createElement('button');
-      editBtn.type = 'button';
-      editBtn.className = 'btn btn--icon btn--ghost';
-      editBtn.title = 'Editar lista';
-      editBtn.setAttribute('aria-label', 'Editar lista');
-      editBtn.innerHTML = iconMarkup('edit', { size: 18 });
-      editBtn.addEventListener('click', () => openListForm(list));
-
-      const toggleLabel = list.status === 'open' ? 'Marcar completada' : 'Reabrir';
-      const toggleBtn = document.createElement('button');
-      toggleBtn.type = 'button';
-      toggleBtn.className = 'btn btn--icon btn--ghost';
-      toggleBtn.title = toggleLabel;
-      toggleBtn.setAttribute('aria-label', toggleLabel);
-      toggleBtn.innerHTML = iconMarkup(list.status === 'open' ? 'check' : 'rotate-ccw', { size: 18 });
-      toggleBtn.addEventListener('click', () => {
-        GroceryListRepository.update(list.id, { status: list.status === 'open' ? 'closed' : 'open' });
+    const top = document.createElement('div');
+    top.className = 'shop-head__top';
+    const titleWrap = document.createElement('div');
+    titleWrap.className = 'shop-head__title-wrap';
+    const meta = [list.startDate ? formatDateShort(list.startDate) : '', list.status === 'closed' ? 'Terminada' : ''].filter(Boolean).join(' · ');
+    if (lists.length > 1) {
+      titleWrap.innerHTML = `<select class="shop-head__select" aria-label="Lista de mandado">${lists.map((l) => `<option value="${l.id}"${l.id === list.id ? ' selected' : ''}>${escapeHtml(l.name)}${l.status === 'closed' ? ' (terminada)' : ''}</option>`).join('')}</select>`;
+      titleWrap.querySelector('select').addEventListener('change', (event) => {
+        selectedListId = event.target.value || null;
+        persistSelection();
         render();
       });
+    } else {
+      titleWrap.innerHTML = `<h2 class="shop-head__title">${escapeHtml(list.name)}</h2>`;
+    }
+    if (meta) titleWrap.insertAdjacentHTML('beforeend', `<div class="shop-head__meta">${escapeHtml(meta)}</div>`);
 
-      const delBtn = document.createElement('button');
-      delBtn.type = 'button';
-      delBtn.className = 'btn btn--icon btn--danger';
-      delBtn.title = 'Eliminar lista';
-      delBtn.setAttribute('aria-label', 'Eliminar lista');
-      delBtn.innerHTML = iconMarkup('trash', { size: 18 });
-      delBtn.addEventListener('click', async () => {
-        const confirmed = await confirmDialog({
-          title: 'Eliminar lista',
-          message: `¿Eliminar "${escapeHtml(list.name)}" y todos sus productos? Esta acción no se puede deshacer. Si ya registraste un gasto vinculado, ese gasto NO se elimina.`,
-          confirmText: 'Eliminar',
-          danger: true,
+    const actions = document.createElement('div');
+    actions.className = 'shop-head__actions';
+    const addBtn = document.createElement('a');
+    addBtn.className = 'btn btn--secondary';
+    addBtn.href = '#/mandado/armar';
+    addBtn.innerHTML = '+ Agregar<span class="shop-head__add-long"> productos</span>';
+    actions.append(addBtn, renderListMenu(list));
+    top.append(titleWrap, actions);
+
+    const progress = document.createElement('div');
+    progress.className = 'shop-progress';
+    progress.innerHTML = `
+      <div class="progress-bar"><div class="progress-bar__fill" data-progress-fill style="width:0%"></div></div>
+      <div class="shop-progress__text" data-progress-text aria-live="polite"></div>
+    `;
+
+    const chips = document.createElement('div');
+    chips.className = 'chip-row';
+    chips.setAttribute('role', 'group');
+    chips.setAttribute('aria-label', 'Filtrar productos');
+    FILTERS.forEach((f) => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = `chip${view.filter === f.id ? ' chip--active' : ''}`;
+      chip.setAttribute('aria-pressed', String(view.filter === f.id));
+      chip.textContent = f.label;
+      chip.addEventListener('click', () => {
+        view.filter = f.id;
+        chips.querySelectorAll('.chip').forEach((el) => {
+          const on = el === chip;
+          el.classList.toggle('chip--active', on);
+          el.setAttribute('aria-pressed', String(on));
         });
-        if (confirmed) {
+        applyFilterClass();
+        if (f.id === 'purchased') {
+          const details = root.querySelector('.shop-purchased');
+          if (details) details.open = true;
+        }
+        refreshEmptyHint();
+      });
+      chips.appendChild(chip);
+    });
+
+    head.append(top, progress, chips);
+    return head;
+  }
+
+  function renderListMenu(list) {
+    const open = list.status === 'open';
+    const items = [
+      { label: 'Nueva lista', onClick: () => openListForm() },
+      { label: 'Editar / renombrar', onClick: () => openListForm(list) },
+      {
+        label: 'Duplicar lista',
+        onClick: () => {
+          const clone = GroceryListRepository.duplicate(list.id);
+          if (!clone) return;
+          selectedListId = clone.id;
+          persistSelection();
+          showToast('Lista duplicada');
+          render();
+        },
+      },
+      { label: 'Agregar manual', onClick: () => openGroceryItemForm({ list, onSaved: render }) },
+      {
+        label: view.groupMode === 'branch' ? 'Agrupar por categoría' : 'Agrupar por sucursal',
+        onClick: () => { view.groupMode = view.groupMode === 'branch' ? 'category' : 'branch'; render(); },
+      },
+      {
+        label: open ? 'Cerrar sin registrar gasto' : 'Reabrir lista',
+        onClick: () => {
+          GroceryListRepository.update(list.id, { status: open ? 'closed' : 'open' });
+          showToast(open ? 'Lista cerrada' : 'Lista reabierta');
+          render();
+        },
+      },
+      {
+        label: 'Eliminar lista',
+        danger: true,
+        onClick: async () => {
+          const confirmed = await confirmDialog({
+            title: 'Eliminar lista',
+            message: `¿Eliminar "${escapeHtml(list.name)}" y todos sus productos? Esta acción no se puede deshacer. Si ya registraste un gasto vinculado, ese gasto NO se elimina.`,
+            confirmText: 'Eliminar',
+            danger: true,
+          });
+          if (!confirmed) return;
           GroceryListRepository.remove(list.id);
           selectedListId = null;
           persistSelection();
           showToast('Lista eliminada');
           render();
-        }
-      });
-
-      actions.append(editBtn, toggleBtn, delBtn);
-    }
-
-    bar.append(selectWrap, actions);
-    return bar;
+        },
+      },
+    ];
+    return createActionMenu('Opciones de la lista', items);
   }
 
-  // Tarjeta única (nombre + monto + progreso) en vez de 4 stat-cards sueltas — misma
-  // listTotals() de siempre, solo reorganizada visualmente (ver rediseño "Minimal Finance").
-  function renderTotalsSummary(list) {
-    const totals = listTotals(list);
+  // Sucursal: si ya hay una, indicador compacto; si no, el picker queda plegado (opcional).
+  function renderBranch(list) {
     const wrap = document.createElement('div');
-
-    const card = document.createElement('div');
-    card.className = 'card mb-md mandado-summary';
-
-    const metaParts = [];
-    if (list.startDate) metaParts.push(formatDateShort(list.startDate));
-    if (list.status === 'closed') metaParts.push('Completada');
-    if (list.notes) metaParts.push(escapeHtml(list.notes));
-
-    const header = document.createElement('div');
-    header.className = 'mandado-summary__header';
-    header.innerHTML = `
-      <div class="mandado-summary__title">
-        <span class="kpi-card__icon">${iconMarkup('cart', { size: 18 })}</span>
-        <span>
-          <div class="card-title">${escapeHtml(list.name)}</div>
-          ${metaParts.length ? `<div class="text-muted text-xs mt-md">${metaParts.join(' · ')}</div>` : ''}
-        </span>
-      </div>
-      <div class="mandado-summary__amount">
-        <div class="mandado-summary__amount-value">${formatMoney(totals.real)}</div>
-        <div class="mandado-summary__amount-caption">Gastado${totals.budget !== null ? ` · Est. ${formatMoney(totals.estimated)}` : ` / ${formatMoney(totals.estimated)} est.`}</div>
-      </div>
-    `;
-    card.appendChild(header);
-
-    if (totals.budget !== null) {
-      const over = totals.difference < 0;
-      const pct = totals.budget > 0 ? Math.min(totals.real / totals.budget, 1) : 0;
-      const bar = document.createElement('div');
-      bar.className = 'progress-bar mt-md';
-      bar.innerHTML = `<div class="progress-bar__fill${over ? ' progress-bar__fill--over' : ''}" style="width:${pct * 100}%"></div>`;
-      card.appendChild(bar);
-
-      const footRow = document.createElement('div');
-      footRow.className = 'mandado-summary__footrow';
-      footRow.innerHTML = `
-        <span>${formatPercent(totals.budget > 0 ? totals.real / totals.budget : 0, 0)} del presupuesto${over ? ` · excedido por ${formatMoney(Math.abs(totals.difference))}` : ''}</span>
-        <span>${totals.purchasedCount}/${totals.itemCount} items</span>
-      `;
-      card.appendChild(footRow);
-    } else {
-      const footRow = document.createElement('div');
-      footRow.className = 'mandado-summary__footrow mt-md';
-      footRow.innerHTML = `<span>${totals.purchasedCount}/${totals.itemCount} items comprados</span>`;
-      card.appendChild(footRow);
+    wrap.className = 'shop-branch';
+    const section = renderBranchSection(list, view, { onChange: render });
+    if (list.activeBranchId || view.branchPickerOpen) {
+      wrap.appendChild(section);
+      return wrap;
     }
-
-    wrap.appendChild(card);
-    wrap.appendChild(renderExpenseLink(list, totals));
+    const details = document.createElement('details');
+    details.className = 'shop-branch__details';
+    details.innerHTML = '<summary>¿Dónde compras? <span class="text-muted">(opcional)</span></summary>';
+    details.appendChild(section);
+    wrap.appendChild(details);
     return wrap;
   }
 
-  function renderExpenseLink(list, totals) {
-    const card = document.createElement('div');
-    card.className = 'card mb-md';
+  // ---------- Items ----------
+  function renderItems(list) {
+    const wrap = document.createElement('div');
+    wrap.className = 'shop-items';
+    const items = itemsForList(list.id);
 
-    const linkedExpense = list.linkedExpenseId ? ExpenseRepository.getById(list.linkedExpenseId) : null;
-    const label = document.createElement('div');
-    label.className = 'card-title mb-md';
-    label.textContent = 'Integración con Gastos';
-    card.appendChild(label);
-
-    if (linkedExpense) {
-      const msg = document.createElement('p');
-      msg.className = 'text-muted';
-      msg.textContent = `Ya se registró como gasto: "${linkedExpense.description}" por ${formatMoney(linkedExpense.amount)}. Se refleja en Semana/Mes/Dashboard.`;
-      card.appendChild(msg);
-      return card;
+    if (!items.length) {
+      const empty = renderEmptyState({
+        icon: '🥕',
+        title: 'Tu lista está vacía',
+        message: 'Marca en el catálogo lo que necesitas comprar.',
+        actionLabel: 'Agregar productos',
+        onAction: () => navigateTo('/mandado/armar'),
+      });
+      wrap.appendChild(empty);
+      return wrap;
     }
 
-    const mandadoCategoryId = getMandadoCategoryId();
-    const mandadoCategory = mandadoCategoryId ? expenseCategoryRepo.list().find((c) => c.id === mandadoCategoryId) : null;
-    if (!mandadoCategory) {
-      const msg = document.createElement('p');
-      msg.className = 'text-muted';
-      msg.textContent = 'Elige tu "Categoría de mandado" en Configuración para poder registrar aquí el total real como gasto.';
-      card.appendChild(msg);
-      return card;
-    }
+    const pending = document.createElement('div');
+    pending.className = 'shop-pending';
+    pendingGroups(items, list, view.groupMode).forEach((g) => pending.appendChild(renderGroup(g, list, handlers)));
 
-    if (totals.real <= 0) {
-      const msg = document.createElement('p');
-      msg.className = 'text-muted';
-      msg.textContent = 'Captura precios reales en tus productos para poder registrar el total como gasto.';
-      card.appendChild(msg);
-      return card;
-    }
+    const hint = document.createElement('p');
+    hint.className = 'shop-empty-hint text-muted hidden';
 
-    const msg = document.createElement('p');
-    msg.className = 'text-muted mb-md';
-    msg.textContent = `Total real actual: ${formatMoney(totals.real)}. Regístralo como gasto para que aparezca en Semana/Mes/Dashboard.`;
+    const purchased = renderPurchasedSection(items, list, handlers, {
+      open: view.purchasedOpen,
+      onToggleOpen: (isOpen) => { view.purchasedOpen = isOpen; },
+    });
+    wrap.append(pending, hint, purchased);
+    return wrap;
+  }
+
+  function refreshEmptyHint() {
+    const hint = root.querySelector('.shop-empty-hint');
+    if (!hint) return;
+    const pendingCount = root.querySelectorAll('.shop-pending .shop-row').length;
+    const purchasedCount = root.querySelectorAll('.shop-purchased .shop-row').length;
+    let text = '';
+    if (view.filter !== 'purchased' && pendingCount === 0 && purchasedCount > 0) text = '¡Listo! Ya marcaste todo como comprado.';
+    if (view.filter === 'purchased' && purchasedCount === 0) text = 'Todavía no marcas nada como comprado.';
+    hint.textContent = text;
+    hint.classList.toggle('hidden', !text);
+  }
+
+  function groupItems(list, key) {
+    return itemsForList(list.id).filter((i) => !i.purchased && groupKeyFor(i, list, view.groupMode) === key);
+  }
+
+  // Quita la fila `itemId` de donde esté y, si `item` existe, la vuelve a colocar en su sitio
+  // (grupo pendiente o "Comprados"). Solo toca esa fila + encabezados de grupo afectados.
+  function placeRow(itemId) {
+    const list = currentList();
+    if (!list) return;
+    const old = root.querySelector(`.shop-row[data-item-id="${CSS.escape(itemId)}"]`);
+    const oldGroup = old?.closest('.shop-group');
+    const focusInOld = old && old.contains(document.activeElement);
+    const item = GroceryListItemRepository.getById(itemId);
+    const pending = root.querySelector('.shop-pending');
+    const purchasedSection = root.querySelector('.shop-purchased');
+    if (!pending || !purchasedSection) { render(); return; }
+
+    let row = null;
+    if (item) {
+      row = renderItemRow(item, list, handlers);
+      if (item.purchased) {
+        const rows = purchasedSection.querySelector('.shop-group__rows');
+        if (old && old.parentElement === rows) old.replaceWith(row);
+        else rows.prepend(row);
+      } else {
+        const key = groupKeyFor(item, list, view.groupMode);
+        let group = [...pending.querySelectorAll('.shop-group')].find((g) => g.dataset.group === key);
+        if (!group) {
+          // Grupo nuevo (ej. desmarcar el último de su categoría): se re-arma solo la sección de
+          // pendientes, en el orden correcto.
+          old?.remove();
+          rebuildPending(list);
+          finishPlacement(oldGroup, list, itemId, focusInOld);
+          return;
+        }
+        const rows = group.querySelector('.shop-group__rows');
+        if (old && old.parentElement === rows) old.replaceWith(row);
+        else rows.appendChild(row);
+        updateGroupHeader(group, groupItems(list, key));
+      }
+    }
+    if (old && old.isConnected) old.remove();
+    finishPlacement(oldGroup, list, itemId, focusInOld);
+  }
+
+  function finishPlacement(oldGroup, list, itemId, focusInOld) {
+    if (oldGroup && oldGroup.isConnected) {
+      const remaining = groupItems(list, oldGroup.dataset.group);
+      if (remaining.length) updateGroupHeader(oldGroup, remaining);
+      else oldGroup.remove();
+    }
+    const purchasedSection = root.querySelector('.shop-purchased');
+    if (purchasedSection) updatePurchasedSummary(purchasedSection);
+    if (focusInOld) root.querySelector(`.shop-row[data-item-id="${CSS.escape(itemId)}"] input`)?.focus({ preventScroll: true });
+    if (!itemsForList(list.id).length) { render(); return; }
+    refreshEmptyHint();
+    refreshProgress();
+  }
+
+  function rebuildPending(list) {
+    const pending = root.querySelector('.shop-pending');
+    pending.innerHTML = '';
+    pendingGroups(itemsForList(list.id), list, view.groupMode).forEach((g) => pending.appendChild(renderGroup(g, list, handlers)));
+  }
+
+  function togglePurchased(item, checked) {
+    const { synced } = updateListItem(item.id, { purchased: checked });
+    if (synced) showToast('Precio guardado en Historial');
+    placeRow(item.id);
+  }
+
+  function openSheet(itemId) {
+    const list = currentList();
+    if (!list) return;
+    openShoppingItemSheet({ itemId, list, onChange: placeRow, onRemove: removeItem });
+  }
+
+  function removeItem(itemId) {
+    const item = GroceryListItemRepository.getById(itemId);
+    if (!item) return;
+    const { name } = describeItem(item);
+    const snapshot = removeListItem(itemId);
+    placeRow(itemId);
+    showToast(`"${name}" quitado de la lista`, {
+      action: {
+        label: 'Deshacer',
+        onClick: () => {
+          restoreListItem(snapshot);
+          if (root.isConnected && selectedListId === snapshot.groceryListId) {
+            if (root.querySelector('.shop-pending')) placeRow(snapshot.id);
+            else render();
+          }
+        },
+      },
+      duration: 5000,
+    });
+  }
+
+  // ---------- Progreso + barra inferior / panel lateral ----------
+  function refreshProgress() {
+    const list = currentList();
+    if (!list) return;
+    const p = shoppingProgress(list);
+    const fill = root.querySelector('[data-progress-fill]');
+    if (fill) fill.style.width = `${p.total ? Math.round((p.purchased / p.total) * 100) : 0}%`;
+    const text = root.querySelector('[data-progress-text]');
+    if (text) text.textContent = `${p.purchased}/${p.total} · ${formatMoney(p.realTotal)} de ${formatMoney(p.estimatedTotal)} est.`;
+    const real = root.querySelector('[data-bar-real]');
+    if (real) real.textContent = formatMoney(p.realTotal);
+    const sub = root.querySelector('[data-bar-sub]');
+    if (sub) {
+      const parts = [`${p.pending} pendiente${p.pending === 1 ? '' : 's'}`, `Est. ${formatMoney(p.estimatedTotal)}`];
+      if (p.budget !== null) parts.push(`Presupuesto ${formatMoney(p.budget)}`);
+      sub.textContent = parts.join(' · ');
+    }
+    const finishBtn = root.querySelector('[data-finish]');
+    if (finishBtn) finishBtn.disabled = p.total === 0;
+  }
+
+  function renderBar(list) {
+    const bar = document.createElement('aside');
+    bar.className = 'shop-bar';
+    bar.setAttribute('aria-label', 'Resumen del mandado');
+    const linked = list.linkedExpenseId ? ExpenseRepository.getById(list.linkedExpenseId) : null;
+
+    const summary = document.createElement('div');
+    summary.className = 'shop-bar__summary';
+    summary.innerHTML = `
+      <span class="shop-bar__label">Total real</span>
+      <span class="shop-bar__amount" data-bar-real></span>
+      <span class="shop-bar__sub" data-bar-sub></span>
+      ${linked ? `<span class="shop-bar__sub">Gasto registrado: ${escapeHtml(formatMoney(linked.amount))}</span>` : ''}
+    `;
+
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'btn btn--primary';
-    btn.textContent = 'Registrar como gasto';
-    btn.addEventListener('click', () => {
-      const expense = ExpenseRepository.create({
-        description: list.name,
-        categoryId: mandadoCategory.id,
-        amount: totals.real,
-        date: list.startDate || toISODate(new Date()),
-        frequency: 'once',
-        notes: `Generado desde la lista de mandado "${list.name}".`,
+    btn.className = 'btn btn--primary btn--lg shop-bar__btn';
+    if (list.status === 'open') {
+      btn.dataset.finish = '1';
+      btn.textContent = linked ? 'Terminar mandado' : 'Terminar y registrar gasto';
+      btn.addEventListener('click', () => handleFinish(list.id));
+    } else {
+      btn.className = 'btn btn--secondary btn--lg shop-bar__btn';
+      btn.textContent = 'Reabrir lista';
+      btn.addEventListener('click', () => {
+        GroceryListRepository.update(list.id, { status: 'open' });
+        showToast('Lista reabierta');
+        render();
       });
-      GroceryListRepository.update(list.id, { linkedExpenseId: expense.id });
-      showToast('Gasto registrado');
-      render();
-    });
-
-    card.append(msg, btn);
-    return card;
+    }
+    bar.append(summary, btn);
+    return bar;
   }
 
-  // V2-5: "Nuevo mandado" — repetir el último (con sus productos, cantidades, categorías y
-  // notas, sin nada de compra/precio real) o empezar vacío como siempre. Dos botones grandes,
-  // apilados — pensado para mobile, nada que escribir todavía.
-  function openNewListChoice(lastList) {
-    const content = document.createElement('div');
-    content.className = 'form-grid';
-
-    const intro = document.createElement('p');
-    intro.className = 'text-muted';
-    intro.textContent = '¿Cómo quieres empezar?';
-    content.appendChild(intro);
-
-    const repeatBtn = document.createElement('button');
-    repeatBtn.type = 'button';
-    repeatBtn.className = 'btn btn--primary';
-    repeatBtn.style.width = '100%';
-    repeatBtn.textContent = `Repetir "${lastList.name}"`;
-    repeatBtn.addEventListener('click', () => {
-      const clone = GroceryListRepository.duplicate(lastList.id);
-      modal.close();
-      selectedListId = clone.id;
-      persistSelection();
-      showToast('Lista creada a partir de tu último mandado');
-      render();
-    });
-
-    const emptyBtn = document.createElement('button');
-    emptyBtn.type = 'button';
-    emptyBtn.className = 'btn btn--ghost';
-    emptyBtn.style.width = '100%';
-    emptyBtn.textContent = 'Crear lista vacía';
-    emptyBtn.addEventListener('click', () => {
-      modal.close();
-      openListForm();
-    });
-
-    content.append(repeatBtn, emptyBtn);
-    const modal = openModal({ title: 'Nuevo mandado', content });
+  async function handleFinish(listId, amount = null) {
+    const list = GroceryListRepository.getById(listId);
+    if (!list) return;
+    if (amount === null) {
+      const p = shoppingProgress(list);
+      if (p.pending > 0) {
+        const ok = await confirmDialog({
+          title: 'Terminar mandado',
+          message: `Te faltan ${p.pending} producto${p.pending === 1 ? '' : 's'} por marcar. ¿Terminar de todos modos?`,
+          confirmText: 'Terminar',
+        });
+        if (!ok) return;
+      }
+    }
+    const result = finishShopping(listId, { amount });
+    if (result.needsCategory) {
+      showToast('Elige tu "Categoría de mandado" en Configuración para registrar el gasto.', { type: 'error', duration: 4000 });
+      navigateTo('/configuracion');
+      return;
+    }
+    if (result.needsAmount) {
+      askPaidAmount(listId, result.suggestedAmount);
+      return;
+    }
+    if (!result.ok) return;
+    showToast(result.created
+      ? `Mandado terminado · gasto de ${formatMoney(result.expense.amount)} registrado`
+      : 'Mandado terminado');
+    render();
   }
 
+  // Sin precios reales capturados: se pide el total pagado (ticket) en vez de inventarlo.
+  function askPaidAmount(listId, suggested) {
+    const formId = `shop-paid-${Date.now()}`;
+    const form = document.createElement('form');
+    form.id = formId;
+    form.className = 'form-grid';
+    form.noValidate = true;
+    form.innerHTML = `
+      <p class="text-muted">No capturaste precios reales. ¿Cuánto pagaste en total?</p>
+      <div>
+        <label for="${formId}-amount">Total pagado</label>
+        <input type="number" inputmode="decimal" id="${formId}-amount" name="amount" min="0" step="0.01" value="${suggested > 0 ? suggested : ''}">
+      </div>
+      <p class="form-error hidden" role="alert"></p>
+    `;
+    const footer = document.createElement('div');
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'btn btn--ghost';
+    cancel.textContent = 'Cancelar';
+    const save = document.createElement('button');
+    save.type = 'submit';
+    save.className = 'btn btn--primary';
+    save.setAttribute('form', formId);
+    save.textContent = 'Registrar gasto';
+    footer.append(cancel, save);
+    const modal = openModal({ title: 'Total del mandado', content: form, footer, variant: 'compact' });
+    cancel.addEventListener('click', () => modal.close());
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const value = Number(new FormData(form).get('amount'));
+      if (!(value > 0)) {
+        const err = form.querySelector('.form-error');
+        err.textContent = 'Escribe un monto mayor a 0.';
+        err.classList.remove('hidden');
+        return;
+      }
+      modal.close();
+      handleFinish(listId, value);
+    });
+  }
+
+  // ---------- Formularios de lista ----------
   function openListForm(existing) {
     const formId = `grocery-list-form-${Date.now()}`;
     const form = document.createElement('form');
@@ -418,4 +606,5 @@ export function renderGroceryListModule(container) {
   }
 
   render();
+  return () => document.body.classList.remove('has-bottom-bar');
 }

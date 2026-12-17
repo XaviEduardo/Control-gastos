@@ -14,6 +14,7 @@ import { renderMonthlyModule } from './modules/monthly/monthly.module.js';
 import { renderDashboardModule } from './modules/dashboard/dashboard.module.js';
 import { renderCalendarModule } from './modules/calendar/calendar.module.js';
 import { renderGroceryListModule } from './modules/grocery/grocery-list.module.js';
+import { renderGroceryBuilderModule } from './modules/grocery/grocery-builder.module.js';
 import { renderGroceryProductsModule } from './modules/grocery/products.module.js';
 import { renderGroceryCategoriesModule } from './modules/grocery/categories.module.js';
 import { renderStoresModule } from './modules/stores/stores.module.js';
@@ -41,8 +42,9 @@ const ROUTE_META = {
   '/semana': { title: 'Semana', icon: 'calendar' },
   '/mes': { title: 'Mes', icon: 'calendar' },
   '/presupuesto': { title: 'Presupuesto', icon: 'target' },
+  '/mandado/armar': { title: 'Armar mandado', icon: 'check' },
   '/mandado/lista': { title: 'Mi lista', icon: 'cart' },
-  '/mandado/productos': { title: 'Productos', icon: 'box' },
+  '/mandado/productos': { title: 'Catálogo', icon: 'box' },
   '/mandado/categorias': { title: 'Categorías', icon: 'tag' },
   '/mandado/tiendas': { title: 'Tiendas', icon: 'store' },
   '/mandado/comparar': { title: 'Comparar precios', icon: 'scale' },
@@ -63,8 +65,8 @@ const NAV_GROUPS = [
   { title: 'Finanzas', links: ['/movimientos', '/semana', '/mes', '/presupuesto'] },
   {
     title: 'Mandado',
-    links: ['/mandado/lista', '/mandado/productos', '/mandado/comparar'],
-    secondaryLinks: ['/mandado/categorias', '/mandado/tiendas', '/mandado/historial'],
+    links: ['/mandado/armar', '/mandado/lista', '/mandado/productos', '/mandado/comparar'],
+    secondaryLinks: ['/mandado/historial'],
   },
   { title: 'General', links: ['/calendario', '/reportes', '/configuracion'] },
 ];
@@ -98,6 +100,7 @@ function registerRoutes() {
   registerRoute('/semana', renderWeeklyModule);
   registerRoute('/mes', renderMonthlyModule);
   registerRoute('/calendario', renderCalendarModule);
+  registerRoute('/mandado/armar', renderGroceryBuilderModule);
   registerRoute('/mandado/lista', renderGroceryListModule);
   registerRoute('/mandado/productos', renderGroceryProductsModule);
   registerRoute('/mandado/categorias', renderGroceryCategoriesModule);
@@ -110,7 +113,7 @@ function registerRoutes() {
 
   const implemented = new Set([
     '/dashboard', '/movimientos', '/ingresos', '/gastos', '/semana', '/mes', '/calendario', '/presupuesto', '/reportes', '/configuracion',
-    '/mandado/lista', '/mandado/productos', '/mandado/categorias',
+    '/mandado/armar', '/mandado/lista', '/mandado/productos', '/mandado/categorias',
     '/mandado/tiendas', '/mandado/historial', '/mandado/comparar',
   ]);
   Object.entries(ROUTE_META).forEach(([path, meta]) => {
