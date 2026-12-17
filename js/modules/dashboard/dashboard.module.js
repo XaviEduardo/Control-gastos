@@ -1,360 +1,246 @@
-// Dashboard: solo lectura y presentación. Todos los cálculos vienen de financeService/
-// budgetService/recurrenceService; este módulo no reimplementa sumas, recurrencias ni
-// reglas de presupuesto (ver docs/architecture.md). Rediseño "Minimal Finance" (ver
-// docs/ui-ux-audit.md): misma lógica de siempre, composición visual nueva.
-// `Chart` es un global cargado por CDN en index.html (chart.js UMD), antes de este módulo.
-
+// Inicio combina el mes seleccionado con la semana, la lista y los pagos de hoy.
 import State from '../../core/state.js';
 import { renderStatCard } from '../../components/stat-card.js';
 import { renderMonthYearNav } from '../../components/month-year-nav.js';
 import { renderEmptyState } from '../../components/empty-state.js';
 import { iconMarkup } from '../../components/icons.js';
-import { createCategoryRepository } from '../shared/category-repository.js';
-import { formatMoney, kpiDelta } from '../../core/currency.js';
 import { renderProgressCard } from '../../components/progress-card.js';
-import { renderReminderBanner } from '../../components/reminder-banner.js';
-import { DEFAULT_REMINDERS_DAYS_AHEAD } from '../../services/remindersService.js';
-import {
-  MONTH_NAMES, startOfMonth, endOfMonth, startOfWeek, toISODate, formatDateShort,
-} from '../../core/dates.js';
+import { formatMoney, kpiDelta } from '../../core/currency.js';
+import { MONTH_NAMES, formatDateShort, toISODate } from '../../core/dates.js';
 import { escapeHtml } from '../../core/validators.js';
 import {
-  totalIncome, totalExpenses, mandadoTotal, expensesByCategory, incomeByType, previousPeriod,
+  totalIncome, totalExpenses, balance, mandadoTotal, previousPeriod, getPeriodRange,
 } from '../../services/financeService.js';
 import { budgetProgress } from '../../services/budgetService.js';
+import { ensureOpenList, shoppingProgress } from '../../services/groceryListBuilderService.js';
+import { upcomingUnpaidExpenses, DEFAULT_REMINDERS_DAYS_AHEAD } from '../../services/remindersService.js';
 import { getOccurrencesInRange, frequencyLabel } from '../../services/recurrenceService.js';
 import BudgetRepository from '../budget/budget.repository.js';
-import { getChartPalette, getChartOptions } from '../../core/chart-theme.js';
+import { renderTrendChart, renderCategoryChart, renderWeeklyChart, renderIncomeChart } from '../reports/reports-charts.js';
 
 const UPCOMING_WINDOW_DAYS = 14;
 const UPCOMING_LIMIT = 5;
 
-const incomeTypeRepo = createCategoryRepository('incomeTypes');
-const expenseCategoryRepo = createCategoryRepository('expenseCategories');
+function renderBalance(period) {
+  const prev = previousPeriod(period);
+  const card = renderStatCard('Saldo del mes', formatMoney(balance(period)), {
+    hero: true, icon: 'wallet', delta: kpiDelta(balance(period), balance(prev), { label: 'vs mes anterior' }),
+  });
+  card.classList.add('overview-balance');
+  const breakdown = document.createElement('div');
+  breakdown.className = 'overview-balance__amounts';
+  breakdown.append(
+    renderStatCard('Ingresos', formatMoney(totalIncome(period)), {
+      icon: 'trending-up', delta: kpiDelta(totalIncome(period), totalIncome(prev), { label: 'vs mes anterior' }),
+    }),
+    renderStatCard('Gastos', formatMoney(totalExpenses(period)), {
+      icon: 'trending-down', delta: kpiDelta(totalExpenses(period), totalExpenses(prev), { invert: true, label: 'vs mes anterior' }),
+    }),
+  );
+  card.appendChild(breakdown);
+  return card;
+}
+
+function renderWeek() {
+  const week = { type: 'week', date: new Date() };
+  const budget = BudgetRepository.find('weekly');
+  const [start, end] = getPeriodRange(week);
+  const link = document.createElement('a');
+  link.className = 'overview-link';
+  link.href = '#/presupuesto';
+  link.innerHTML = `${budget ? 'Presupuesto' : 'Definir límite'} ${iconMarkup('chevron-right', { size: 16 })}`;
+  const title = 'Gasto de esta semana';
+  const card = budget
+    ? renderProgressCard(title, budgetProgress(budget, week), { amountFirst: true })
+    : renderStatCard(title, formatMoney(totalExpenses(week)));
+  card.classList.add('overview-week');
+  const footer = document.createElement('div');
+  footer.className = 'overview-row';
+  footer.textContent = `${formatDateShort(start).slice(0, 5)} – ${formatDateShort(end).slice(0, 5)}`;
+  footer.appendChild(link);
+  card.appendChild(footer);
+  return card;
+}
+
+function renderShopping() {
+  const list = ensureOpenList({ preferId: State.getSettings().selectedGroceryListId, create: false });
+  const { total, pending, estimatedTotal } = shoppingProgress(list);
+  const link = document.createElement('a');
+  link.className = 'card overview-shopping';
+  link.href = total ? '#/mandado/lista' : '#/mandado/armar';
+  const status = pending === 1 ? '1 producto pendiente' : `${pending} productos pendientes`;
+  const label = total ? pending ? status : 'Terminar compra' : 'Armar mandado';
+  const detail = total
+    ? [list.name, estimatedTotal > 0 ? `Total estimado ${formatMoney(estimatedTotal)}` : ''].filter(Boolean).join(' · ')
+    : 'Elige productos para tu lista';
+  link.innerHTML = `
+    <span class="kpi-card__icon">${iconMarkup('cart')}</span>
+    <span><span class="overview-caption">Mandado</span>
+      <strong>${label}</strong><span class="overview-caption">${escapeHtml(detail)}</span></span>
+    ${iconMarkup('chevron-right', { size: 18 })}`;
+  // Si la última lista consultada estaba cerrada, abrir la lista que se muestra aquí.
+  if (total) link.addEventListener('click', () => {
+    if (State.getSettings().selectedGroceryListId !== list.id) State.setSettings({ selectedGroceryListId: list.id });
+  });
+  return link;
+}
+
+function paymentRow({ expense, occurrenceDate }) {
+  const date = formatDateShort(occurrenceDate);
+  const today = occurrenceDate === toISODate(new Date());
+  const row = document.createElement('li');
+  row.className = 'overview-payment';
+  row.innerHTML = `
+    <time datetime="${escapeHtml(occurrenceDate)}" class="${today ? 'is-today' : ''}">${today ? 'Hoy' : date.slice(0, 5)}</time>
+    <span>${escapeHtml(expense.description)}</span>
+    <strong>${formatMoney(expense.amount)}</strong>`;
+  return row;
+}
+
+function renderPayments() {
+  const days = State.getSettings().remindersDaysAhead || DEFAULT_REMINDERS_DAYS_AHEAD;
+  const rows = upcomingUnpaidExpenses(days);
+  const card = document.createElement('section');
+  card.className = 'card overview-payments';
+  card.innerHTML = `
+    <div class="overview-row">
+      <h2 class="card-title">Próximos pagos</h2>
+      <a class="overview-link" href="#/calendario">Calendario ${iconMarkup('chevron-right', { size: 16 })}</a>
+    </div>
+    <p class="overview-caption">${rows.length ? 'Sin marcar como pagados' : 'Sin pagos pendientes'} · Próximos ${escapeHtml(days)} días</p>`;
+  if (rows.length) {
+    const list = document.createElement('ul');
+    list.append(...rows.slice(0, 3).map(paymentRow));
+    card.appendChild(list);
+    if (rows.length > 3) {
+      const more = document.createElement('details');
+      more.innerHTML = `<summary>Otros ${rows.length - 3} pagos</summary><ul></ul>`;
+      more.querySelector('ul').append(...rows.slice(3).map(paymentRow));
+      card.appendChild(more);
+    }
+  }
+  card.appendChild(renderUpcomingMovements());
+  return card;
+}
+
+// La agenda incluye también los ingresos y los gastos que ya se marcaron como pagados.
+function renderUpcomingMovements() {
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  const end = new Date(start);
+  end.setDate(end.getDate() + UPCOMING_WINDOW_DAYS);
+  const entries = [];
+  for (const collection of ['incomes', 'expenses']) {
+    const isIncome = collection === 'incomes';
+    const categories = State.getCollection(isIncome ? 'incomeTypes' : 'expenseCategories');
+    State.getCollection(collection).forEach((item) => {
+      getOccurrencesInRange(item, start, end).forEach((date) => {
+        const categoryId = isIncome ? item.incomeTypeId : item.categoryId;
+        const category = categories.find((c) => c.id === categoryId)?.name || 'Sin categoría';
+        entries.push({ item, date, isIncome, category });
+      });
+    });
+  }
+  const details = document.createElement('details');
+  details.innerHTML = `<summary>Próximos movimientos · ${UPCOMING_WINDOW_DAYS} días</summary>`;
+  if (!entries.length) {
+    details.insertAdjacentHTML('beforeend', '<p class="overview-caption">Sin movimientos programados.</p>');
+  }
+  entries.sort((a, b) => a.date - b.date).slice(0, UPCOMING_LIMIT).forEach(({ item, date, isIncome, category }) => {
+    const row = document.createElement('div');
+    row.className = 'movement-row';
+    row.innerHTML = `
+      <div class="movement-row__body">
+        <div class="movement-row__title">${escapeHtml(item.description)}</div>
+        <div class="movement-row__subtitle">${escapeHtml(category)} · ${formatDateShort(date)}${item.frequency !== 'once' ? ` · ${escapeHtml(frequencyLabel(item.frequency))}` : ''}</div>
+      </div>
+      <span class="movement-row__amount${isIncome ? ' movement-row__amount--income' : ''}">${isIncome ? '+' : '−'}${formatMoney(item.amount)}</span>`;
+    details.appendChild(row);
+  });
+  return details;
+}
+
+function renderBudgets(period) {
+  const budgets = document.createElement('div');
+  budgets.className = 'overview-stack';
+  const monthly = BudgetRepository.find('monthly');
+  const grocery = BudgetRepository.find('grocery');
+  const mandado = mandadoTotal(period);
+  if (monthly) budgets.appendChild(renderProgressCard('Presupuesto mensual', budgetProgress(monthly, period), { icon: 'target' }));
+  if (mandado !== null) {
+    budgets.appendChild(grocery
+      ? renderProgressCard('Mandado del mes', budgetProgress(grocery, period), { icon: 'cart', amountFirst: true })
+      : renderStatCard('Mandado del mes', formatMoney(mandado), { icon: 'cart' }));
+  } else if (grocery) {
+    budgets.innerHTML += '<a class="card overview-link" href="#/configuracion">Elige la categoría de mandado para ver tu avance</a>';
+  }
+  return budgets;
+}
 
 export function renderDashboardModule(container) {
   const settings = State.getSettings();
   const now = new Date();
   let year = settings.selectedYear ?? now.getFullYear();
   let month = settings.selectedMonth ?? now.getMonth();
-  let charts = [];
-
+  const charts = [];
   const root = document.createElement('div');
-  root.className = 'module-view';
+  root.className = 'module-view overview overview-home';
   container.appendChild(root);
 
   function destroyCharts() {
     charts.forEach((chart) => chart.destroy());
-    charts = [];
-  }
-
-  function persist() {
-    State.setSettings({ selectedMonth: month, selectedYear: year });
-  }
-
-  function hasAnyData() {
-    return State.getCollection('incomes').length > 0 || State.getCollection('expenses').length > 0;
-  }
-
-  function chartCard(title) {
-    const card = document.createElement('div');
-    card.className = 'card chart-card';
-    card.innerHTML = `<div class="card-title mb-md">${title}</div><div class="chart-wrapper"><canvas></canvas></div>`;
-    return card;
-  }
-
-  function noDataCard(title, message) {
-    const card = document.createElement('div');
-    card.className = 'card chart-card';
-    card.innerHTML = `<div class="card-title mb-md">${title}</div><p class="text-muted">${message}</p>`;
-    return card;
-  }
-
-  function renderHeader() {
-    const wrap = document.createElement('div');
-    wrap.className = 'dashboard-header mb-md';
-    wrap.innerHTML = `
-      <div class="dashboard-header__eyebrow">Hola</div>
-      <h2 class="dashboard-header__title">Resumen de ${MONTH_NAMES[month]} ${year}</h2>
-    `;
-    return wrap;
-  }
-
-  function renderKpis({ income, expense, prevIncome, prevExpense, weeklyExpense }) {
-    const grid = document.createElement('div');
-    grid.className = 'stats-grid mb-md';
-
-    grid.appendChild(renderStatCard('Ingresos del mes', formatMoney(income), {
-      icon: 'trending-up',
-      iconTone: 'success',
-      delta: kpiDelta(income, prevIncome, { label: 'vs mes anterior' }),
-    }));
-    grid.appendChild(renderStatCard('Gastos del mes', formatMoney(expense), {
-      icon: 'trending-down',
-      iconTone: 'danger',
-      delta: kpiDelta(expense, prevExpense, { invert: true, label: 'vs mes anterior' }),
-    }));
-
-    const balanceVal = income - expense;
-    const prevBalance = prevIncome - prevExpense;
-    grid.appendChild(renderStatCard('Balance', formatMoney(balanceVal), {
-      icon: 'bank',
-      hero: true,
-      delta: kpiDelta(balanceVal, prevBalance, { label: 'vs mes anterior' }),
-    }));
-
-    grid.appendChild(renderStatCard('Gasto de esta semana', formatMoney(weeklyExpense), { icon: 'calendar' }));
-
-    return grid;
-  }
-
-  // Sin presupuesto de mandado configurado, no hay contra qué mostrar barra de progreso —
-  // se muestra igual el total del mes como KPI simple (mismo dato que antes, mandadoTotal()).
-  function renderMandadoFallbackCard(mandado) {
-    return renderStatCard('Mandado del mes', formatMoney(mandado), { icon: 'cart' });
-  }
-
-  // ---------- Próximos movimientos: reorganización visual de datos ya existentes ----------
-  // Usa exactamente el mismo getOccurrencesInRange() que ya usa Calendario — no es lógica
-  // nueva, es la misma consulta sobre un rango de los próximos días en vez del mes visible.
-  function upcomingMovements() {
-    const start = new Date();
-    start.setHours(0, 0, 0, 0);
-    const end = new Date(start);
-    end.setDate(end.getDate() + UPCOMING_WINDOW_DAYS);
-
-    const entries = [];
-    State.getCollection('incomes').forEach((item) => {
-      getOccurrencesInRange(item, start, end).forEach((date) => entries.push({ item, date, isIncome: true }));
-    });
-    State.getCollection('expenses').forEach((item) => {
-      getOccurrencesInRange(item, start, end).forEach((date) => entries.push({ item, date, isIncome: false }));
-    });
-
-    return entries
-      .sort((a, b) => a.date - b.date)
-      .slice(0, UPCOMING_LIMIT);
-  }
-
-  function renderUpcomingMovements() {
-    const card = document.createElement('div');
-    card.className = 'card';
-    card.innerHTML = '<div class="card-title mb-md">Próximos movimientos</div>';
-
-    const entries = upcomingMovements();
-    if (!entries.length) {
-      const p = document.createElement('p');
-      p.className = 'text-muted';
-      p.textContent = `Sin movimientos programados en los próximos ${UPCOMING_WINDOW_DAYS} días.`;
-      card.appendChild(p);
-      return card;
-    }
-
-    const list = document.createElement('div');
-    list.className = 'movement-list';
-
-    entries.forEach(({ item, date, isIncome }) => {
-      const categoryRepo = isIncome ? incomeTypeRepo : expenseCategoryRepo;
-      const categoryId = isIncome ? item.incomeTypeId : item.categoryId;
-      const categoryName = categoryRepo.list().find((c) => c.id === categoryId)?.name || 'Sin categoría';
-      const recurrent = item.frequency !== 'once';
-
-      const row = document.createElement('div');
-      row.className = 'movement-row';
-      row.innerHTML = `
-        <span class="movement-row__icon${isIncome ? ' movement-row__icon--income' : ' movement-row__icon--expense'}">${iconMarkup(isIncome ? 'trending-up' : 'trending-down', { size: 18 })}</span>
-        <span class="movement-row__body">
-          <div class="movement-row__title">${escapeHtml(item.description)}</div>
-          <div class="movement-row__subtitle">${escapeHtml(categoryName)} · ${formatDateShort(toISODate(date))}${recurrent ? ` · ${escapeHtml(frequencyLabel(item.frequency))}` : ''}</div>
-        </span>
-        <span class="movement-row__amount${isIncome ? ' movement-row__amount--income' : ''}">${isIncome ? '+' : '-'}${formatMoney(item.amount)}</span>
-      `;
-      list.appendChild(row);
-    });
-
-    card.appendChild(list);
-    return card;
-  }
-
-  // Cada render*Chart(grid) inserta primero la tarjeta en el DOM y solo después instancia
-  // Chart.js — un canvas todavía desconectado del documento mide 0x0 y puede quedar mal
-  // dimensionado incluso con `responsive:true`.
-
-  function renderIncomeVsExpenseChart(grid) {
-    const chartColors = getChartPalette();
-    const months = [];
-    for (let i = 5; i >= 0; i -= 1) {
-      const d = new Date(year, month - i, 1);
-      months.push({
-        label: `${MONTH_NAMES[d.getMonth()].slice(0, 3)} '${String(d.getFullYear()).slice(-2)}`,
-        period: { type: 'month', date: d },
-      });
-    }
-    const incomeSeries = months.map((m) => totalIncome(m.period));
-    const expenseSeries = months.map((m) => totalExpenses(m.period));
-
-    if (incomeSeries.every((v) => v === 0) && expenseSeries.every((v) => v === 0)) {
-      grid.appendChild(noDataCard('Ingresos vs Gastos', 'Sin datos suficientes para esta gráfica.'));
-      return;
-    }
-
-    const card = chartCard('Ingresos vs Gastos (últimos 6 meses)');
-    grid.appendChild(card);
-    const ctx = card.querySelector('canvas').getContext('2d');
-    charts.push(new Chart(ctx, {
-      type: 'bar',
-      data: {
-        labels: months.map((m) => m.label),
-        datasets: [
-          { label: 'Ingresos', data: incomeSeries, backgroundColor: chartColors[1], borderRadius: 4 },
-          { label: 'Gastos', data: expenseSeries, backgroundColor: chartColors[3], borderRadius: 4 },
-        ],
-      },
-      options: getChartOptions({ yBeginAtZero: true }),
-    }));
-  }
-
-  function renderCategoryChart(grid, period) {
-    const chartColors = getChartPalette();
-    const breakdown = expensesByCategory(period).filter((b) => b.total > 0);
-    if (!breakdown.length) {
-      grid.appendChild(noDataCard('Gastos por categoría', 'Sin gastos este mes.'));
-      return;
-    }
-
-    const card = chartCard('Gastos por categoría (este mes)');
-    grid.appendChild(card);
-    const ctx = card.querySelector('canvas').getContext('2d');
-    charts.push(new Chart(ctx, {
-      type: 'doughnut',
-      data: {
-        labels: breakdown.map((b) => b.category.name),
-        datasets: [{
-          data: breakdown.map((b) => b.total),
-          backgroundColor: breakdown.map((_, i) => chartColors[i % chartColors.length]),
-        }],
-      },
-      options: getChartOptions(),
-    }));
-  }
-
-  function renderWeeklyEvolutionChart(grid) {
-    const chartColors = getChartPalette();
-    const start = startOfMonth(year, month);
-    const end = endOfMonth(year, month);
-    const weeks = [];
-    let cursor = startOfWeek(start);
-    let index = 1;
-    while (cursor <= end) {
-      weeks.push({ label: `Semana ${index}`, total: totalExpenses({ type: 'week', date: cursor }) });
-      const next = new Date(cursor);
-      next.setDate(next.getDate() + 7);
-      cursor = next;
-      index += 1;
-    }
-
-    if (weeks.every((w) => w.total === 0)) {
-      grid.appendChild(noDataCard('Evolución de gastos', 'Sin gastos este mes.'));
-      return;
-    }
-
-    const card = chartCard('Evolución de gastos (semanas del mes)');
-    grid.appendChild(card);
-    const ctx = card.querySelector('canvas').getContext('2d');
-    charts.push(new Chart(ctx, {
-      type: 'line',
-      data: {
-        labels: weeks.map((w) => w.label),
-        datasets: [{
-          label: 'Gastos', data: weeks.map((w) => w.total), borderColor: chartColors[3], backgroundColor: 'transparent', tension: 0.3,
-        }],
-      },
-      options: getChartOptions({ yBeginAtZero: true }),
-    }));
-  }
-
-  function renderIncomeDistributionChart(grid, period) {
-    const chartColors = getChartPalette();
-    const breakdown = incomeByType(period).filter((b) => b.total > 0);
-    if (!breakdown.length) {
-      grid.appendChild(noDataCard('Distribución de ingresos', 'Sin ingresos este mes.'));
-      return;
-    }
-
-    const card = chartCard('Distribución de ingresos (este mes)');
-    grid.appendChild(card);
-    const ctx = card.querySelector('canvas').getContext('2d');
-    charts.push(new Chart(ctx, {
-      type: 'pie',
-      data: {
-        labels: breakdown.map((b) => b.type.name),
-        datasets: [{
-          data: breakdown.map((b) => b.total),
-          backgroundColor: breakdown.map((_, i) => chartColors[i % chartColors.length]),
-        }],
-      },
-      options: getChartOptions(),
-    }));
+    charts.length = 0;
   }
 
   function render() {
     destroyCharts();
-    root.innerHTML = '';
+    root.replaceChildren();
+    const period = { type: 'month', date: new Date(year, month, 1) };
+    const header = document.createElement('div');
+    header.className = 'overview-header';
+    header.innerHTML = '<h2 class="section-title">Resumen mensual</h2>';
+    header.appendChild(renderMonthYearNav({
+      month, year, onChange: (m, y) => {
+        month = m;
+        year = y;
+        State.setSettings({ selectedMonth: month, selectedYear: year });
+        render();
+      },
+    }));
+    const main = document.createElement('div');
+    main.className = 'overview-pair';
+    const current = document.createElement('div');
+    current.className = 'overview-stack';
+    current.append(renderWeek(), renderShopping());
+    main.append(renderBalance(period), current);
+    const upcoming = document.createElement('div');
+    upcoming.className = 'overview-pair';
+    upcoming.appendChild(renderPayments());
+    const budgets = renderBudgets(period);
+    if (budgets.childElementCount) upcoming.appendChild(budgets);
+    root.append(header, main, upcoming);
 
-    if (!hasAnyData()) {
+    if (!State.getCollection('incomes').length && !State.getCollection('expenses').length) {
       root.appendChild(renderEmptyState({
-        iconMarkup: 'wallet',
-        title: 'Todavía no tienes movimientos registrados',
-        message: 'Agrega tu primer ingreso o gasto para ver aquí tu panorama financiero.',
+        iconMarkup: 'wallet', title: 'Registra tu primer movimiento',
+        message: 'Tus gráficas aparecerán aquí cuando agregues un ingreso o un gasto.',
+        action: { label: 'Ir a Movimientos', href: '#/movimientos' },
       }));
       return;
     }
-
-    const period = { type: 'month', date: new Date(year, month, 1) };
-    const prev = previousPeriod(period);
-
-    const income = totalIncome(period);
-    const expense = totalExpenses(period);
-    const prevIncome = totalIncome(prev);
-    const prevExpense = totalExpenses(prev);
-    const weeklyExpense = totalExpenses({ type: 'week', date: new Date() });
-    const mandado = mandadoTotal(period);
-
-    // Recordatorios de pagos próximos (ver js/services/remindersService.js) — independiente
-    // del mes/año que se esté navegando (siempre "próximos N días desde hoy"), por eso se
-    // monta antes que nada, no dentro del bloque scoped al mes seleccionado.
-    const remindersDaysAhead = State.getSettings().remindersDaysAhead || DEFAULT_REMINDERS_DAYS_AHEAD;
-    const reminderBanner = renderReminderBanner(remindersDaysAhead);
-    if (reminderBanner) root.appendChild(reminderBanner);
-
-    root.appendChild(renderHeader());
-    root.appendChild(renderMonthYearNav({ month, year, onChange: (m, y) => { month = m; year = y; persist(); render(); } }));
-    root.appendChild(renderKpis({ income, expense, prevIncome, prevExpense, weeklyExpense }));
-
-    const monthlyBudget = BudgetRepository.find('monthly');
-    const groceryBudget = BudgetRepository.find('grocery');
-    if (monthlyBudget || groceryBudget || mandado !== null) {
-      const summaryGrid = document.createElement('div');
-      summaryGrid.className = 'stats-grid mb-md';
-      if (monthlyBudget) summaryGrid.appendChild(renderProgressCard('Presupuesto mensual', budgetProgress(monthlyBudget, period), { icon: 'target' }));
-      if (groceryBudget) summaryGrid.appendChild(renderProgressCard('Mandado', budgetProgress(groceryBudget, period), { icon: 'cart', amountFirst: true }));
-      else if (mandado !== null) summaryGrid.appendChild(renderMandadoFallbackCard(mandado));
-      root.appendChild(summaryGrid);
-    }
-
-    const chartsGrid = document.createElement('div');
-    chartsGrid.className = 'charts-grid mb-md';
-    root.appendChild(chartsGrid);
-
-    renderIncomeVsExpenseChart(chartsGrid);
-    renderCategoryChart(chartsGrid, period);
-    renderWeeklyEvolutionChart(chartsGrid);
-    renderIncomeDistributionChart(chartsGrid, period);
-
-    root.appendChild(renderUpcomingMovements());
+    const heading = document.createElement('div');
+    heading.className = 'overview-row';
+    heading.innerHTML = `<h2 class="section-title">${MONTH_NAMES[month]} ${escapeHtml(year)}</h2>
+      <a class="overview-link" href="#/reportes">Ver reportes ${iconMarkup('chevron-right', { size: 16 })}</a>`;
+    const grid = document.createElement('div');
+    grid.className = 'charts-grid';
+    root.append(heading, grid);
+    renderTrendChart(grid, period, charts, 'bar');
+    renderWeeklyChart(grid, period, charts);
+    renderCategoryChart(grid, period, charts);
+    renderIncomeChart(grid, period, charts);
   }
 
   render();
-
-  return () => destroyCharts();
+  return destroyCharts;
 }

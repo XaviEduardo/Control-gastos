@@ -72,7 +72,7 @@
     width: min(280px, 80vw);
     transform: translateX(-100%);
     transition: transform var(--transition-fast);
-    z-index: 30;
+    z-index: var(--z-nav);
     box-shadow: var(--shadow-md);
   }
 
@@ -82,15 +82,20 @@
   body.sidebar-open .sidebar { transform: translateX(0); }
   body.sidebar-open .sidebar-overlay { display: block; }
 
-  .sidebar-toggle { display: none; }
+  .sidebar .sidebar__close { display: flex; margin-left: auto; flex-shrink: 0; }
+  .sidebar-overlay { z-index: 39; }
+  .app-header__add { display: none; }
+  .app-header__title { font-size: var(--font-size-lg); }
+  .app-header__saved { font-size: var(--font-size-xs); }
+  .toast-container { bottom: calc(var(--mobile-nav-height) + env(safe-area-inset-bottom) + var(--space-sm)); right: var(--space-md); left: var(--space-md); }
+  .app-header__actions { min-width: 0; }
+
   .app-header { padding-left: var(--space-md); }
   .mobile-nav { display: grid; }
   .app-content {
     padding-bottom: calc(var(--space-xl) + var(--mobile-nav-height) + env(safe-area-inset-bottom));
   }
-  .fab-add {
-    bottom: calc(var(--mobile-nav-height) + max(16px, env(safe-area-inset-bottom)));
-  }
+
 
   /* Tabla → tarjetas (Productos, Tiendas, Historial de precios, Ingresos, Gastos). Misma
      fuente de datos (ver js/components/table.js): aquí solo se alterna qué vista es visible. */
@@ -150,7 +155,7 @@
 }
 
 @media (max-width: 480px) {
-  .app-content { padding: var(--space-md); }
+  .app-content { padding-inline: var(--space-md); padding-top: var(--space-md); }
   /* Longhand (no shorthand) a propósito: no debe pisar el padding-top con safe-area
      que define la regla base de .app-header en css/layout.css. */
   .app-header { padding-right: var(--space-md); padding-left: var(--space-md); }

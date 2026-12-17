@@ -40,12 +40,20 @@ export function renderMonthYearNav({ month, year, onChange }) {
   const label = document.createElement('button');
   label.type = 'button';
   label.className = 'period-nav__label period-nav__label--action';
-  label.textContent = `${MONTH_NAMES[month]} ${year}`;
+  label.append(`${MONTH_NAMES[month]} ${year} `);
+  label.insertAdjacentHTML('beforeend', iconMarkup('chevron-down', { size: 16 }));
   label.title = 'Elegir mes y año';
   label.setAttribute('aria-label', `Periodo actual: ${MONTH_NAMES[month]} ${year}. Tocar para elegir otro mes o año.`);
-  label.addEventListener('click', () => jump.classList.toggle('hidden'));
+  label.setAttribute('aria-expanded', 'false');
+  label.setAttribute('aria-controls', `period-${uid}`);
+  label.addEventListener('click', () => {
+    const hidden = jump.classList.toggle('hidden');
+    label.setAttribute('aria-expanded', String(!hidden));
+    if (!hidden) monthSelect.focus();
+  });
 
   const jump = document.createElement('div');
+  jump.id = `period-${uid}`;
   jump.className = 'period-nav__jump hidden';
   jump.innerHTML = `
     <label for="month-${uid}">Mes</label>

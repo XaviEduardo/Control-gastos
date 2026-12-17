@@ -65,13 +65,21 @@ export function renderMovementsModule(container) {
     toolbar.style.flexWrap = 'wrap';
 
     const filters = document.createElement('div');
-    filters.className = 'flex flex-wrap gap-sm';
+    filters.className = 'filter-switch';
+    filters.setAttribute('role', 'group');
+    filters.setAttribute('aria-label', 'Filtrar movimientos');
     FILTERS.forEach(([value, label]) => {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `btn ${view.filter === value ? 'btn--primary' : 'btn--ghost'}`;
+      btn.className = 'filter-switch__button';
+      btn.dataset.filter = value;
+      btn.setAttribute('aria-pressed', String(view.filter === value));
       btn.textContent = label;
-      btn.addEventListener('click', () => { view.filter = value; render(); });
+      btn.addEventListener('click', () => {
+        view.filter = value;
+        render();
+        root.querySelector(`[data-filter="${value}"]`).focus({ preventScroll: true });
+      });
       filters.appendChild(btn);
     });
 
@@ -113,6 +121,7 @@ export function renderMovementsModule(container) {
         title: hasAny ? 'Sin resultados' : 'Todavía no tienes movimientos registrados',
         message: hasAny ? 'Ajusta el filtro para ver otros movimientos.' : 'Agrega un ingreso o gasto con los botones de arriba.',
       }));
+      wrap.appendChild(renderManageLinks());
       return wrap;
     }
 

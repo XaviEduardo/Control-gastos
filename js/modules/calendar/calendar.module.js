@@ -32,7 +32,8 @@ export function renderCalendarModule(container) {
   const now = new Date();
   let year = settings.selectedYear ?? now.getFullYear();
   let month = settings.selectedMonth ?? now.getMonth();
-  let selectedDate = toISODate(now);
+  const initialDay = (m, y) => toISODate(m === now.getMonth() && y === now.getFullYear() ? now : new Date(y, m, 1));
+  let selectedDate = initialDay(month, year);
 
   const root = document.createElement('div');
   root.className = 'module-view';
@@ -74,7 +75,7 @@ export function renderCalendarModule(container) {
     root.appendChild(renderMonthYearNav({
       month,
       year,
-      onChange: (m, y) => { month = m; year = y; persist(); render(); },
+      onChange: (m, y) => { month = m; year = y; selectedDate = initialDay(m, y); persist(); render(); },
     }));
 
     const monthStart = startOfMonth(year, month);
@@ -120,7 +121,9 @@ export function renderCalendarModule(container) {
         iso === todayIso ? 'calendar-day--today' : '',
         iso === selectedDate ? 'calendar-day--selected' : '',
       ].filter(Boolean).join(' ');
-      cell.setAttribute('aria-label', formatDateLong(cursor));
+      cell.setAttribute('aria-label', `${formatDateLong(cursor)}. Ingresos: ${dayData.incomes.length}. Gastos: ${dayData.expenses.length}.${hasMandado ? ' Incluye mandado.' : ''}`);
+      cell.setAttribute('aria-pressed', String(iso === selectedDate));
+      if (iso === todayIso) cell.setAttribute('aria-current', 'date');
       // El texto (icono SVG+conteo) vive en un <span> aparte para poder ocultarlo por CSS en
       // móvil y dejar el badge como un punto de color compacto (ver css/responsive.css) —
       // el detalle completo siempre está disponible en el panel del día seleccionado.
@@ -137,6 +140,7 @@ export function renderCalendarModule(container) {
       cell.addEventListener('click', () => {
         selectedDate = iso;
         render();
+        root.querySelector('.calendar-day--selected')?.focus({ preventScroll: true });
       });
 
       grid.appendChild(cell);
@@ -145,7 +149,10 @@ export function renderCalendarModule(container) {
       cursor = next;
     }
 
-    card.append(headerRow, grid);
+    const legend = document.createElement('div');
+    legend.className = 'calendar-legend';
+    legend.innerHTML = '<span><i class="calendar-badge--income"></i>Ingreso</span><span><i class="calendar-badge--expense"></i>Gasto</span><span><i class="calendar-badge--mandado"></i>Mandado</span>';
+    card.append(headerRow, grid, legend);
     return card;
   }
 

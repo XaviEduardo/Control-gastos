@@ -198,31 +198,6 @@
   line-height: 1.2;
 }
 
-.sidebar-toggle {
-  display: none;
-  position: fixed;
-  top: max(14px, env(safe-area-inset-top));
-  left: max(14px, env(safe-area-inset-left));
-  z-index: 40;
-  /* 44px (antes 40px): mismo objetivo táctil que .btn--icon/.modal-close/.action-menu__toggle. */
-  width: 44px;
-  height: 44px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--color-border);
-  background: var(--color-surface);
-  box-shadow: var(--shadow-sm);
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-}
-
-.sidebar-toggle span {
-  width: 18px;
-  height: 2px;
-  background: var(--color-text);
-}
-
 .sidebar-overlay {
   display: none;
   position: fixed;
@@ -231,26 +206,22 @@
   z-index: 25;
 }
 
-/* Captura rápida (FAB) — fijo en toda la app, mismo nivel que .sidebar-toggle (ambos son
-   controles globales fuera de #appShell) para que el modal (.modal-overlay, z-index 50) y el
-   toast (.toast-container, z-index 60) sigan apareciendo por encima sin conflicto. */
-.fab-add {
-  position: fixed;
-  right: max(16px, env(safe-area-inset-right));
-  bottom: max(16px, env(safe-area-inset-bottom));
-  z-index: 40;
-  width: 56px;
-  height: 56px;
-  border-radius: 50%;
-  border: none;
+
+.sidebar__brand .icon {
+  box-sizing: content-box;
+  padding: 8px;
+  border-radius: 12px;
+  background: var(--color-primary-soft);
+}
+.sidebar .sidebar__close { display: none; }
+.sidebar__link { min-height: var(--control-height); }
+.app-header { gap: var(--space-sm); }
+.app-header__actions { display: flex; align-items: center; gap: var(--space-md); }
+.app-header__saved { text-align: end; }
+.app-header__saved--action { display: inline-flex; align-items: center; min-height: var(--control-height); }
+.mobile-nav__add .mobile-nav__icon {
   background: var(--color-primary);
   color: var(--color-on-primary);
-  box-shadow: var(--shadow-md);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: background var(--transition-fast);
+  padding: 6px 14px;
+  border-radius: var(--radius-pill);
 }
-.fab-add:hover { background: var(--color-primary-hover); }
-.fab-add .icon { color: var(--color-on-primary); }

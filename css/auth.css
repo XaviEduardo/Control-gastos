@@ -329,6 +329,13 @@
 }
 
 /* ---------- Laptop: panel de marca ilustrado + tarjeta ---------- */
+@media (max-width: 1023px) {
+  .auth__intro, .auth__art { display: none; }
+  .auth__wordmark { justify-content: center; }
+  .auth__card { background: var(--color-surface); }
+}
+.auth__links a { display: inline-flex; min-height: var(--control-height); align-items: center; }
+
 @media (min-width: 1024px) {
   .auth__layout {
     display: grid;

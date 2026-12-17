@@ -37,7 +37,7 @@ import { openMovementForm } from './modules/shared/movement-form.js';
 // <nav> hardcodeado en index.html que se podía desincronizar de esto). El sidebar real se
 // genera abajo con buildSidebarNav() a partir de ROUTE_META + NAV_GROUPS.
 const ROUTE_META = {
-  '/dashboard': { title: 'Dashboard', icon: 'grid' },
+  '/dashboard': { title: 'Inicio', icon: 'grid' },
   '/movimientos': { title: 'Movimientos', icon: 'receipt' },
   '/ingresos': { title: 'Ingresos', icon: 'trending-up' },
   '/gastos': { title: 'Gastos', icon: 'trending-down' },
@@ -79,8 +79,8 @@ const NAV_GROUPS = [
 const MOBILE_NAV_ITEMS = [
   { path: '/dashboard', label: 'Inicio', icon: 'grid' },
   { path: '/movimientos', label: 'Movimientos', icon: 'receipt' },
+  { action: 'add', label: 'Gasto', icon: 'plus' },
   { path: '/mandado/lista', label: 'Mandado', icon: 'cart' },
-  { path: '/presupuesto', label: 'Presupuesto', icon: 'target' },
   { action: 'menu', label: 'Más', icon: 'menu' },
 ];
 
@@ -172,13 +172,19 @@ function buildMobileNav() {
   MOBILE_NAV_ITEMS.forEach((item) => {
     const control = document.createElement(item.action ? 'button' : 'a');
     control.className = 'mobile-nav__link';
-    control.dataset.route = item.path || '';
+    if (item.path) control.dataset.route = item.path;
     if (item.action === 'menu') {
       control.type = 'button';
       control.classList.add('mobile-nav__more');
       control.dataset.mobileMenu = 'true';
       control.setAttribute('aria-controls', 'sidebar');
       control.setAttribute('aria-expanded', 'false');
+    } else if (item.action === 'add') {
+      control.type = 'button';
+      control.dataset.quickAdd = '';
+      control.disabled = true;
+      control.setAttribute('aria-label', 'Agregar gasto');
+      control.classList.add('mobile-nav__add');
     } else {
       control.href = `#${item.path}`;
     }
@@ -210,25 +216,21 @@ function updatePageHeader(path) {
   ));
 
   document.querySelectorAll('.sidebar__link').forEach((link) => {
-    link.classList.toggle('sidebar__link--active', link.dataset.route === path);
+    const active = link.dataset.route === path;
+    link.classList.toggle('sidebar__link--active', active);
+    if (active) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
   });
 
   document.querySelectorAll('.mobile-nav__link').forEach((link) => {
-    const item = MOBILE_NAV_ITEMS.find((entry) => (entry.path || '') === link.dataset.route)
-      || MOBILE_NAV_ITEMS.find((entry) => entry.action === 'menu' && link.dataset.mobileMenu === 'true');
-    const active = item
-      ? (item.action ? !primaryMobileItemActive : isMobileNavActive(path, item))
-      : false;
+    const item = MOBILE_NAV_ITEMS.find((entry) => entry.path && entry.path === link.dataset.route);
+    const active = link.dataset.mobileMenu ? !primaryMobileItemActive : item && isMobileNavActive(path, item);
     link.classList.toggle('mobile-nav__link--active', active);
     if (active) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   });
 
-  document.body.classList.remove('sidebar-open');
-  const toggle = document.getElementById('sidebarToggle');
-  toggle?.setAttribute('aria-expanded', 'false');
-  toggle?.setAttribute('aria-label', 'Abrir menú');
-  document.querySelector('[data-mobile-menu="true"]')?.setAttribute('aria-expanded', 'false');
+
 }
 
 function updateLastSavedLabel() {
@@ -330,46 +332,44 @@ function setupSyncUi() {
 }
 
 function setupSidebarToggle() {
-  const toggle = document.getElementById('sidebarToggle');
-  const overlay = document.getElementById('sidebarOverlay');
-  const mobileMenuButton = document.querySelector('[data-mobile-menu="true"]');
-  // Mismo umbral que el drawer en css/responsive.css (mobile < 640px).
-  const desktopQuery = window.matchMedia('(min-width: 640px)');
+  const sidebar = document.getElementById('sidebar');
+  const main = document.querySelector('.app-main');
+  const menu = document.querySelector('[data-mobile-menu]');
+  const close = document.getElementById('sidebarClose');
+  const small = window.matchMedia('(max-width: 639px)');
 
-  function setOpen(open) {
+  function setOpen(open, restoreFocus = false) {
     document.body.classList.toggle('sidebar-open', open);
-    toggle?.setAttribute('aria-expanded', String(open));
-    toggle?.setAttribute('aria-label', open ? 'Cerrar menú' : 'Abrir menú');
-    mobileMenuButton?.setAttribute('aria-expanded', String(open));
+    sidebar.inert = small.matches && !open;
+    main.inert = open;
+    menu.setAttribute('aria-expanded', String(open));
+    if (open) close.focus();
+    else if (restoreFocus) menu.focus();
   }
 
-  toggle?.addEventListener('click', () => {
-    setOpen(!document.body.classList.contains('sidebar-open'));
+  menu.addEventListener('click', () => setOpen(true));
+  close.addEventListener('click', () => setOpen(false, true));
+  document.getElementById('sidebarOverlay').addEventListener('click', () => setOpen(false, true));
+  sidebar.addEventListener('click', (event) => {
+    if (small.matches && event.target.closest('a')) {
+      setOpen(false);
+      document.getElementById('appContent').focus({ preventScroll: true });
+    }
   });
-  mobileMenuButton?.addEventListener('click', () => setOpen(true));
-  overlay?.addEventListener('click', () => setOpen(false));
-
-  // Si el viewport crece a tablet/desktop mientras el drawer estaba abierto, se cierra.
-  // El CSS del drawer ya está scopeado a <640px (deja de tener efecto visual solo), pero
-  // sin esto la clase seguiría en el body y el drawer reaparecería "ya abierto" si el
-  // usuario volviera a angostar la ventana sin tocar antes el botón de menú.
-  desktopQuery.addEventListener('change', (event) => {
-    if (event.matches) setOpen(false);
+  sidebar.addEventListener('keydown', (event) => {
+    if (small.matches && event.key === 'Escape') setOpen(false, true);
   });
+  small.addEventListener('change', () => setOpen(false));
+  on('route:change', () => setOpen(false));
+  setOpen(false);
 }
 
-// Captura rápida (ver docs/decisions.md): botón fijo fuera de #appShell (ver index.html),
-// visible en cualquier ruta una vez hay sesión. Reutiliza el mismo formulario ligero que ya
-// usan Calendario/Movimientos (openMovementForm) — no hay una versión "del FAB" aparte que
-// mantener. onSaved no necesita refrescar nada: el propio formulario ya muestra su toast de
-// éxito, y la ruta activa (si lista gastos) se actualiza sola la próxima vez que se re-renderice.
 function setupQuickAdd() {
-  const fab = document.getElementById('fabAddExpense');
-  if (!fab) return;
-  fab.innerHTML = iconMarkup('plus', { size: 24 });
-  fab.classList.remove('hidden');
-  fab.addEventListener('click', () => {
-    openMovementForm({ type: 'expense', quick: true, onSaved: () => {} });
+  document.querySelectorAll('[data-quick-add]').forEach((button) => {
+    button.disabled = false;
+    button.addEventListener('click', () => {
+      openMovementForm({ type: 'expense', quick: true, onSaved: rerenderCurrentRoute });
+    });
   });
 }
 
@@ -387,6 +387,10 @@ async function bootstrap() {
   // T9: la navegación no depende de los datos — se arma ya y, mientras State.init trae el
   // documento (red real tras iniciar sesión), el contenido muestra esqueletos en vez de vacío.
   const content = document.getElementById('appContent');
+  document.querySelector('.skip-link').addEventListener('click', (event) => {
+    event.preventDefault();
+    content.focus();
+  });
   buildSidebarNav();
   buildMobileNav();
   content.replaceChildren(renderSkeletonPage());

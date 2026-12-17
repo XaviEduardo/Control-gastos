@@ -56,24 +56,38 @@ const COLLECTION_LABELS = {
 
 export function renderSettingsModule(container) {
   let offThemeChange = null;
+  let group = 'Preferencias';
   const root = document.createElement('div');
   root.className = 'module-view';
   container.appendChild(root);
 
   function render() {
     root.innerHTML = '';
-    root.append(
-      renderHeader(),
-      renderPreferencesSection(),
-      renderGrocerySection(),
-      renderAppearanceSection(),
-      renderRemindersSection(),
-      renderMovementTemplatesSection({ onChange: render }),
-      renderDataSection(),
-      renderBackupSection(),
-      renderResetSection(),
-      renderAccountSection(),
-    );
+    offThemeChange?.();
+    offThemeChange = null;
+    const sections = {
+      Preferencias: [renderPreferencesSection, renderAppearanceSection, renderRemindersSection],
+      Catálogos: [renderGrocerySection, () => renderMovementTemplatesSection({ onChange: render })],
+      'Datos y cuenta': [renderAccountSection, renderBackupSection, renderDataSection, renderResetSection],
+    };
+    const switcher = document.createElement('div');
+    switcher.className = 'filter-switch mb-md';
+    switcher.setAttribute('role', 'group');
+    switcher.setAttribute('aria-label', 'Secciones de configuración');
+    for (const name of Object.keys(sections)) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'filter-switch__button';
+      button.textContent = name;
+      button.setAttribute('aria-pressed', String(name === group));
+      button.addEventListener('click', () => {
+        group = name;
+        render();
+        root.querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
+      });
+      switcher.appendChild(button);
+    }
+    root.append(renderHeader(), switcher, ...sections[group].map((section) => section()));
   }
 
   function renderHeader() {
@@ -102,7 +116,7 @@ export function renderSettingsModule(container) {
   // Fila de ajuste "de control" (ej. un <select>) — no es tappable, no lleva chevron.
   function settingsControlRow({ icon, title, subtitle, control }) {
     const row = document.createElement('div');
-    row.className = 'settings-row';
+    row.className = 'settings-row settings-row--control';
     const iconChip = icon ? `<span class="kpi-card__icon">${iconMarkup(icon, { size: 18 })}</span>` : '';
     row.innerHTML = `
       ${iconChip}
@@ -338,7 +352,7 @@ export function renderSettingsModule(container) {
       <span class="kpi-card__icon">${iconMarkup('bar-chart', { size: 18 })}</span>
       <span class="settings-row__body">
         <span class="settings-row__title">Uso de almacenamiento</span>
-        <span class="settings-row__subtitle">Supabase + cache local · ${sizeKB} KB · ${escapeHtml(syncText)} · Ultimo cambio: ${escapeHtml(lastUpdatedText)}</span>
+        <span class="settings-row__subtitle">Esta cuenta · ${sizeKB} KB · ${escapeHtml(syncText)} · Último cambio: ${escapeHtml(lastUpdatedText)}</span>
       </span>
     `;
 
@@ -509,7 +523,7 @@ export function renderSettingsModule(container) {
     const row = settingsActionRow({
       icon: 'arrow-up-right',
       title: 'Cerrar sesión',
-      subtitle: 'Tus datos quedan guardados en la nube para la próxima vez',
+      subtitle: 'Salir de esta cuenta en este dispositivo',
       onAction: async () => {
         // Sube lo pendiente antes de cerrar sesión; si no hay red, los cambios siguen marcados
         // como pendientes en este dispositivo y se suben al volver a entrar.

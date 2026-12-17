@@ -3,7 +3,7 @@
 // se dejan pasar intactas sin pasar por 'respondWith' en absoluto — esta app sincroniza datos
 // reales en vivo con Supabase, así que esas peticiones NUNCA deben servirse desde caché.
 
-const CACHE_NAME = 'control-gastos-shell-v13';
+const CACHE_NAME = 'control-gastos-shell-v14';
 
 const APP_SHELL = [
   './',
@@ -25,6 +25,7 @@ const APP_SHELL = [
   './css/components.css',
   './css/utilities.css',
   './css/responsive.css',
+  './css/overview.css',
   './css/auth.css',
   './css/loading.css',
   './js/app.js',

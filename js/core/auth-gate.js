@@ -337,15 +337,15 @@ function focusIfFinePointer(el) {
 // ---------- Vistas ----------
 
 function renderAuthShell(container, view, context) {
-  if (view === 'signIn') renderSignInForm(container);
-  else if (view === 'forgot') renderForgotPasswordForm(container);
+  if (view === 'signIn') renderSignInForm(container, context);
+  else if (view === 'forgot') renderForgotPasswordForm(container, context);
   else if (view === 'forgotSent') renderForgotSentView(container, context);
 }
 
-function renderSignInForm(container) {
+function renderSignInForm(container, { email = '' } = {}) {
   const card = renderShell(container, `
-    <h1 class="auth__title" tabindex="-1">Bienvenido de nuevo</h1>
-    <p class="auth__lead">Entra para ver tus finanzas y tu mandado.</p>
+    <h1 class="auth__title" tabindex="-1">Inicia sesión</h1>
+    <p class="auth__lead">Accede con el correo de tu cuenta.</p>
     <form class="form-grid" id="authForm" novalidate>
       ${emailField('authEmail', 'username')}
       ${passwordField('authPassword', 'Contraseña', 'current-password')}
@@ -354,7 +354,6 @@ function renderSignInForm(container) {
       <button type="submit" class="btn btn--primary btn--lg btn--block auth__submit">Entrar</button>
     </form>
     <p class="auth__links"><a href="#" id="authForgotLink">¿Olvidaste tu contraseña?</a></p>
-    <p class="auth__note">${iconMarkup('lock', { size: 14 })}<span>El registro está cerrado.</span></p>
   `);
 
   const form = card.querySelector('#authForm');
@@ -362,13 +361,14 @@ function renderSignInForm(container) {
   const emailInput = card.querySelector('#authEmail');
   const passwordInput = card.querySelector('#authPassword');
 
+  emailInput.value = email;
   wirePasswordToggles(card);
   wireCapsLock(passwordInput, card.querySelector('.auth-hint--warn'));
   focusIfFinePointer(emailInput);
 
   card.querySelector('#authForgotLink').addEventListener('click', (event) => {
     event.preventDefault();
-    renderAuthShell(container, 'forgot');
+    renderAuthShell(container, 'forgot', { email: emailInput.value });
   });
 
   form.addEventListener('submit', async (event) => {
@@ -382,6 +382,11 @@ function renderSignInForm(container) {
       return;
     }
 
+    if (!emailInput.validity.valid) {
+      showError(card, 'Revisa el formato del correo electrónico.');
+      emailInput.focus();
+      return;
+    }
     setBusy(submitBtn, true, 'Entrando…');
     try {
       await signInWithPassword(email, password);
@@ -395,11 +400,11 @@ function renderSignInForm(container) {
   });
 }
 
-function renderForgotPasswordForm(container) {
+function renderForgotPasswordForm(container, { email = '' } = {}) {
   const card = renderShell(container, `
     <span class="auth__badge" aria-hidden="true">${iconMarkup('rotate-ccw', { size: 22 })}</span>
     <h1 class="auth__title" tabindex="-1">Recuperar contraseña</h1>
-    <p class="auth__lead">Te mandamos un correo con un link para elegir una contraseña nueva.</p>
+    <p class="auth__lead">Te enviaremos un enlace para elegir una contraseña nueva.</p>
     <form class="form-grid" id="forgotForm" novalidate>
       ${emailField('forgotEmail', 'email')}
       ${ERROR_SLOT}
@@ -410,20 +415,21 @@ function renderForgotPasswordForm(container) {
 
   card.querySelector('#backToSignIn').addEventListener('click', (event) => {
     event.preventDefault();
-    renderAuthShell(container, 'signIn');
+    renderAuthShell(container, 'signIn', { email: emailInput.value });
   });
 
   const form = card.querySelector('#forgotForm');
   const submitBtn = form.querySelector('button[type="submit"]');
   const emailInput = card.querySelector('#forgotEmail');
+  emailInput.value = email;
   focusIfFinePointer(emailInput);
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     showError(card, '');
     const email = emailInput.value.trim();
-    if (!email) {
-      showError(card, 'Escribe tu correo.');
+    if (!emailInput.validity.valid) {
+      showError(card, email ? 'Revisa el formato del correo electrónico.' : 'Escribe tu correo.');
       emailInput.focus();
       return;
     }
@@ -443,12 +449,12 @@ function renderForgotSentView(container, { email } = {}) {
     <span class="auth__badge auth__badge--sent" aria-hidden="true">${iconMarkup('mail', { size: 24 })}<span class="auth__badge-check">${iconMarkup('check', { size: 12 })}</span></span>
     <h1 class="auth__title" tabindex="-1">Revisa tu correo</h1>
     <p class="auth__lead">
-      Mandamos un link de recuperación a <strong class="auth__email">${email ? escapeHtml(email) : 'tu correo'}</strong>. Ábrelo para elegir una contraseña nueva.
+      Enviamos un enlace de recuperación a <strong class="auth__email">${email ? escapeHtml(email) : 'tu correo'}</strong>. Ábrelo para elegir una contraseña nueva.
     </p>
     <p class="auth__hint-box">¿No llega? Revisa la carpeta de spam o espera un par de minutos.</p>
     <button type="button" class="btn btn--secondary btn--lg btn--block" id="backToSignIn">Volver a iniciar sesión</button>
   `);
-  card.querySelector('#backToSignIn').addEventListener('click', () => renderAuthShell(container, 'signIn'));
+  card.querySelector('#backToSignIn').addEventListener('click', () => renderAuthShell(container, 'signIn', { email }));
 }
 
 // Vista especial: el usuario llegó desde el link del correo de recuperación. Supabase ya le dio

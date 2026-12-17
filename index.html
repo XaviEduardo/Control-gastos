@@ -21,6 +21,7 @@
 <link rel="stylesheet" href="css/components.css">
 <link rel="stylesheet" href="css/utilities.css">
 <link rel="stylesheet" href="css/responsive.css">
+<link rel="stylesheet" href="css/overview.css">
 <link rel="stylesheet" href="css/auth.css">
 <link rel="stylesheet" href="css/loading.css">
 <!-- T9: aplica modo/paleta guardados ANTES del primer pintado (script clásico externo, sin
@@ -46,24 +47,16 @@
     </div>
   </div>
 
-  <a class="skip-link" href="#appContent">Saltar al contenido</a>
-  <button type="button" class="sidebar-toggle" id="sidebarToggle" aria-label="Abrir menú" aria-expanded="false" aria-controls="sidebar">
-    <span></span><span></span><span></span>
-  </button>
-  <div class="sidebar-overlay" id="sidebarOverlay"></div>
-
-  <!-- Captura rápida (ver docs/decisions.md): visible en toda la app una vez hay sesión,
-       fuera de #appShell para no depender de qué ruta esté montada. Oculto hasta que
-       bootstrap() en js/app.js lo active (nunca debe verse en la pantalla de login). -->
-  <button type="button" class="fab-add hidden" id="fabAddExpense" aria-label="Agregar gasto"></button>
-
   <div class="auth-screen hidden" id="authScreen"></div>
 
   <div class="app-shell hidden" id="appShell">
+    <a class="skip-link" href="#appContent">Saltar al contenido</a>
+    <div class="sidebar-overlay" id="sidebarOverlay"></div>
     <aside class="sidebar" id="sidebar">
       <div class="sidebar__brand">
         <svg class="icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M16 12h3"/><circle cx="16.3" cy="12" r="0.6" fill="currentColor" stroke="none"/></svg>
         <span class="sidebar__brand-name">Control de Gastos</span>
+        <button class="modal-close sidebar__close" id="sidebarClose" aria-label="Cerrar menú" type="button">×</button>
       </div>
 
       <!-- V2-8: el contenido se genera en js/app.js#buildSidebarNav() a partir de
@@ -74,8 +67,11 @@
 
     <div class="app-main">
       <header class="app-header">
-        <h1 class="app-header__title" id="pageTitle">Dashboard</h1>
-        <span class="app-header__saved" id="lastSavedLabel"></span>
+        <h1 class="app-header__title" id="pageTitle">Inicio</h1>
+        <div class="app-header__actions">
+          <span class="app-header__saved" id="lastSavedLabel"></span>
+          <button class="btn btn--primary app-header__add" type="button" data-quick-add disabled>+ Gasto</button>
+        </div>
       </header>
       <main class="app-content" id="appContent" tabindex="-1"></main>
       <nav class="mobile-nav" id="mobileNav" aria-label="Navegación principal móvil"></nav>

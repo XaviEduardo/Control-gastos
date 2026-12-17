@@ -1,111 +1,150 @@
-// Gráficas de Reportes (gastos por categoría, ingresos por fuente, evolución ingresos/gastos)
-// — extraído de reports.module.js en V2-9 (refactor focalizado, sin cambiar comportamiento).
-// `Chart` es un global cargado por CDN en index.html (ver dashboard.module.js).
-
-import { totalIncome, totalExpenses, expensesByCategory, incomeByType } from '../../services/financeService.js';
+// Gráficas compartidas por Inicio y Reportes. El HTML adjunto permite consultar
+// los mismos importes sin ratón, lector de canvas ni identificación por color.
+import { totalIncome, totalExpenses, expensesByCategory, incomeByType, getPeriodRange, previousPeriod } from '../../services/financeService.js';
 import { MONTH_NAMES, startOfWeek, formatDateShort } from '../../core/dates.js';
+import { formatMoney, getCurrency } from '../../core/currency.js';
+import { escapeHtml } from '../../core/validators.js';
 import { getChartPalette, getChartOptions } from '../../core/chart-theme.js';
 
-export function chartCard(title) {
-  const card = document.createElement('div');
+function chartCard(grid, title, note) {
+  const card = document.createElement('section');
   card.className = 'card chart-card';
-  card.innerHTML = `<div class="card-title mb-md">${title}</div><div class="chart-wrapper"><canvas></canvas></div>`;
+  card.innerHTML = `<h3 class="card-title">${escapeHtml(title)}</h3>
+    <p class="overview-caption">${escapeHtml(note)}</p>`;
+  grid.appendChild(card);
   return card;
 }
 
-export function noDataCard(title, message) {
-  const card = document.createElement('div');
-  card.className = 'card chart-card';
-  card.innerHTML = `<div class="card-title mb-md">${title}</div><p class="text-muted">${message}</p>`;
-  return card;
+function mountChart(card, charts, config) {
+  // Chart.js mide el contenedor al crearse. Debe estar ya en el documento.
+  const wrap = document.createElement('div');
+  wrap.className = 'chart-wrapper';
+  wrap.innerHTML = '<canvas aria-hidden="true"></canvas>';
+  card.appendChild(wrap);
+  config.options.animation = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? false : { duration: 320 };
+  charts.push(new Chart(wrap.querySelector('canvas').getContext('2d'), config));
 }
 
-// ---------- Gastos por categoría / Ingresos por fuente ----------
+function renderDistribution(grid, charts, title, entries, emptyText) {
+  const rows = entries.filter((entry) => entry.total > 0).sort((a, b) => b.total - a.total);
+  const card = chartCard(grid, title, rows.length ? 'De mayor a menor' : emptyText);
+  if (!rows.length) return;
+  const palette = getChartPalette();
+  const colors = rows.map((_, index) => palette[index % palette.length]);
+  const options = getChartOptions({ legend: false });
+  delete options.scales;
+  options.cutout = '65%';
+  options.plugins.tooltip.callbacks = { label: (ctx) => formatMoney(ctx.raw) };
+  const body = document.createElement('div');
+  body.className = 'overview-distribution';
+  card.appendChild(body);
+  mountChart(body, charts, {
+    type: 'doughnut', options,
+    data: {
+      labels: rows.map((row) => row.name),
+      datasets: [{ data: rows.map((row) => row.total), backgroundColor: colors, borderWidth: 2 }],
+    },
+  });
+  const list = document.createElement('ol');
+  list.className = 'breakdown-list';
+  rows.forEach((row, index) => {
+    const item = document.createElement('li');
+    item.innerHTML = `<span>${escapeHtml(row.name)}</span><strong>${formatMoney(row.total)}</strong>`;
+    item.style.setProperty('--series-color', colors[index]);
+    list.appendChild(item);
+  });
+  body.appendChild(list);
+}
 
 export function renderCategoryChart(grid, period, charts) {
-  const chartColors = getChartPalette();
-  const breakdown = expensesByCategory(period).filter((b) => b.total > 0);
-  if (!breakdown.length) {
-    grid.appendChild(noDataCard('Gastos por categoría', 'Sin gastos en este periodo.'));
-    return;
-  }
-  const card = chartCard('Gastos por categoría');
-  grid.appendChild(card);
-  const ctx = card.querySelector('canvas').getContext('2d');
-  charts.push(new Chart(ctx, {
-    type: 'doughnut',
-    data: {
-      labels: breakdown.map((b) => b.category.name),
-      datasets: [{ data: breakdown.map((b) => b.total), backgroundColor: breakdown.map((_, i) => chartColors[i % chartColors.length]) }],
-    },
-    options: getChartOptions(),
-  }));
+  const entries = expensesByCategory(period).map(({ category, total }) => ({ name: category.name, total }));
+  renderDistribution(grid, charts, 'Gastos por categoría', entries, 'Sin gastos en este periodo.');
 }
 
 export function renderIncomeChart(grid, period, charts) {
-  const chartColors = getChartPalette();
-  const breakdown = incomeByType(period).filter((b) => b.total > 0);
-  if (!breakdown.length) {
-    grid.appendChild(noDataCard('Ingresos por fuente', 'Sin ingresos en este periodo.'));
-    return;
-  }
-  const card = chartCard('Ingresos por fuente');
-  grid.appendChild(card);
-  const ctx = card.querySelector('canvas').getContext('2d');
-  charts.push(new Chart(ctx, {
-    type: 'pie',
-    data: {
-      labels: breakdown.map((b) => b.type.name),
-      datasets: [{ data: breakdown.map((b) => b.total), backgroundColor: breakdown.map((_, i) => chartColors[i % chartColors.length]) }],
-    },
-    options: getChartOptions(),
-  }));
+  const entries = incomeByType(period).map(({ type, total }) => ({ name: type.name, total }));
+  renderDistribution(grid, charts, 'Ingresos por fuente', entries, 'Sin ingresos en este periodo.');
 }
 
-// ---------- Evolución de ingresos/gastos (granularidad = tipo de periodo elegido) ----------
-
-function trendPeriods(period, count) {
-  const periods = [];
-  for (let i = count - 1; i >= 0; i -= 1) {
-    if (period.type === 'week') {
-      const d = new Date(period.date);
-      d.setDate(d.getDate() - i * 7);
-      periods.push({ period: { type: 'week', date: d }, label: formatDateShort(startOfWeek(d)) });
-    } else if (period.type === 'year') {
-      const y = period.date.getFullYear() - i;
-      periods.push({ period: { type: 'year', date: new Date(y, 0, 1) }, label: String(y) });
-    } else {
-      const d = new Date(period.date.getFullYear(), period.date.getMonth() - i, 1);
-      periods.push({ period: { type: 'month', date: d }, label: `${MONTH_NAMES[d.getMonth()].slice(0, 3)} '${String(d.getFullYear()).slice(-2)}` });
-    }
-  }
-  return periods;
+function renderValues(labels, datasets, unit) {
+  const details = document.createElement('details');
+  details.className = 'overview-values';
+  details.innerHTML = '<summary>Ver importes</summary>';
+  const list = document.createElement('ul');
+  list.className = 'breakdown-list';
+  labels.forEach((label, i) => {
+    datasets.forEach((series) => {
+      if (series.data[i] == null) return;
+      const entry = document.createElement('li');
+      entry.innerHTML = `<span>${escapeHtml(label)} · ${escapeHtml(series.label)}</span>
+        <strong>${formatMoney(series.data[i])}${unit ? `/${escapeHtml(unit)}` : ''}</strong>`;
+      list.appendChild(entry);
+    });
+  });
+  details.appendChild(list);
+  return details;
 }
 
-export function renderTrendChart(grid, period, charts, periodLabelLower) {
-  const chartColors = getChartPalette();
+export function renderSeries(card, charts, { labels, datasets, type = 'line', unit = '' }) {
+  const options = getChartOptions({ yBeginAtZero: true, legend: datasets.length > 1 });
+  options.interaction = { intersect: false, mode: 'index' };
+  options.plugins.legend.labels.pointStyleWidth = 12;
+  options.plugins.legend.labels.boxHeight = 8;
+  options.plugins.tooltip.callbacks = {
+    label: ({ dataset, raw }) => `${dataset.label}: ${formatMoney(raw)}${unit ? `/${unit}` : ''}`,
+  };
+  options.scales.x.grid.display = false;
+  options.scales.x.ticks.maxRotation = 0;
+  options.scales.x.ticks.maxTicksLimit = 7;
+  const axis = new Intl.NumberFormat('es-MX', {
+    style: 'currency', currency: getCurrency(), notation: 'compact', minimumFractionDigits: 0, maximumFractionDigits: 2,
+  });
+  options.scales.y.ticks.callback = (value) => axis.format(value);
+  options.scales.y.ticks.maxTicksLimit = 5;
+  mountChart(card, charts, { type, options, data: { labels, datasets } });
+  card.appendChild(renderValues(labels, datasets, unit));
+}
+
+function series(label, data, color) {
+  return {
+    label, data, borderColor: color, backgroundColor: color,
+    maxBarThickness: 24, borderRadius: 4, borderWidth: 2, pointRadius: 3, pointHoverRadius: 5,
+  };
+}
+
+function periodLabel(period) {
+  if (period.type === 'week') return formatDateShort(startOfWeek(period.date));
+  if (period.type === 'year') return String(period.date.getFullYear());
+  return `${MONTH_NAMES[period.date.getMonth()].slice(0, 3)} ${String(period.date.getFullYear()).slice(-2)}`;
+}
+
+export function renderTrendChart(grid, period, charts, type = 'line') {
+  const periods = [period];
   const count = period.type === 'year' ? 5 : 6;
-  const points = trendPeriods(period, count);
-  const incomeSeries = points.map((p) => totalIncome(p.period));
-  const expenseSeries = points.map((p) => totalExpenses(p.period));
+  while (periods.length < count) periods.unshift(previousPeriod(periods[0]));
+  const palette = getChartPalette();
+  const datasets = [
+    series('Ingresos', periods.map(totalIncome), palette[1]),
+    { ...series('Gastos', periods.map(totalExpenses), palette[3]), pointStyle: 'rectRot' },
+  ];
+  const labels = periods.map(periodLabel);
+  const hasData = datasets.some((dataset) => dataset.data.some((amount) => amount !== 0));
+  const note = period.type === 'week' ? 'Inicio de semana · ' : '';
+  const card = chartCard(grid, 'Ingresos y gastos', hasData
+    ? `${note}${labels[0]} – ${labels[labels.length - 1]}` : 'Sin movimientos en estos periodos.');
+  if (hasData) renderSeries(card, charts, { type, labels, datasets });
+}
 
-  if (incomeSeries.every((v) => v === 0) && expenseSeries.every((v) => v === 0)) {
-    grid.appendChild(noDataCard('Evolución de ingresos y gastos', 'Sin datos suficientes para esta gráfica.'));
-    return;
+export function renderWeeklyChart(grid, period, charts) {
+  const [start, end] = getPeriodRange(period);
+  const labels = [];
+  const amounts = [];
+  for (const date = startOfWeek(start); date <= end; date.setDate(date.getDate() + 7)) {
+    labels.push(formatDateShort(date).slice(0, 5));
+    amounts.push(totalExpenses({ type: 'week', date }));
   }
-
-  const card = chartCard(`Evolución de ingresos y gastos (por ${periodLabelLower})`);
-  grid.appendChild(card);
-  const ctx = card.querySelector('canvas').getContext('2d');
-  charts.push(new Chart(ctx, {
-    type: 'line',
-    data: {
-      labels: points.map((p) => p.label),
-      datasets: [
-        { label: 'Ingresos', data: incomeSeries, borderColor: chartColors[1], backgroundColor: 'transparent', tension: 0.2 },
-        { label: 'Gastos', data: expenseSeries, borderColor: chartColors[3], backgroundColor: 'transparent', tension: 0.2 },
-      ],
-    },
-    options: getChartOptions({ yBeginAtZero: true }),
-  }));
+  const hasData = amounts.some((amount) => amount !== 0);
+  const card = chartCard(grid, 'Gastos por semana', hasData
+    ? 'Semanas completas de lunes a domingo · Fecha de inicio' : 'Sin gastos en estas semanas.');
+  if (hasData) renderSeries(card, charts, { labels, datasets: [series('Gastos', amounts, getChartPalette()[3])] });
 }

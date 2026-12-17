@@ -724,7 +724,6 @@ summary { cursor: pointer; color: var(--color-text-secondary); font-size: var(--
 
 /* ===== Armar mandado + Mi lista "En la tienda" (T7) ===== */
 /* Con barra inferior propia, el FAB global taparía el botón principal; el toast sube encima. */
-body.has-bottom-bar .fab-add { display: none; }
 body.has-bottom-bar .toast-container { bottom: calc(var(--space-lg) + 80px); }
 @media (max-width: 639px) {
   body.has-bottom-bar .toast-container { bottom: calc(var(--mobile-nav-height) + env(safe-area-inset-bottom) + 96px); right: var(--space-md); left: var(--space-md); }
