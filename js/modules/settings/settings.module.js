@@ -21,6 +21,7 @@ import { formatDateTime, toISODate } from '../../core/dates.js';
 import { escapeHtml } from '../../core/validators.js';
 import { navigateTo } from '../../core/router.js';
 import { renderMovementTemplatesSection } from './movement-templates-section.js';
+import { refreshAppShell } from '../../core/app-refresh.js';
 
 const CURRENCY_OPTIONS = [
   { value: 'MXN', label: 'MXN — Peso mexicano' },
@@ -313,7 +314,7 @@ export function renderSettingsModule(container) {
     const row = settingsControlRow({
       icon: 'bell',
       title: 'Recordatorios',
-      subtitle: 'Avisar en el Dashboard de gastos próximos sin marcar como pagados',
+      subtitle: 'Mostrar en Inicio los próximos gastos pendientes de pago',
       control: select,
     });
     return renderSection('Recordatorios', [row]);
@@ -436,7 +437,8 @@ export function renderSettingsModule(container) {
     link.click();
     link.remove();
     URL.revokeObjectURL(url);
-    showToast('Respaldo exportado');
+    showToast('Descarga del respaldo iniciada');
+    return true;
   }
 
   async function importBackup(file) {
@@ -479,6 +481,8 @@ export function renderSettingsModule(container) {
     showToast(uploaded
       ? 'Respaldo restaurado. Recargando la aplicación…'
       : 'Respaldo restaurado en este dispositivo; se subirá a la nube al recuperar conexión. Recargando…');
+    // La recarga debe traer la versión más reciente de la app (ver js/core/app-refresh.js).
+    await refreshAppShell();
     setTimeout(() => window.location.reload(), 700);
   }
 
@@ -489,14 +493,14 @@ export function renderSettingsModule(container) {
   function renderResetSection() {
     const row = settingsActionRow({
       icon: 'settings',
-      title: 'Restablecer datos',
-      subtitle: 'Borra todo permanentemente y vuelve a los datos de ejemplo iniciales',
+      title: 'Borrar mis datos y cargar ejemplos',
+      subtitle: 'Reemplaza movimientos, listas, catálogos y preferencias de esta cuenta en todos tus dispositivos',
       danger: true,
       onAction: async () => {
         const confirmed = await confirmDialog({
-          title: 'Restablecer datos',
-          message: '¿Estás seguro de que deseas eliminar TODOS los datos? Se descargará un respaldo automático antes de borrar, por seguridad. Esta acción no se puede deshacer.',
-          confirmText: 'Eliminar todo',
+          title: '¿Reemplazar tus datos con ejemplos?',
+          message: 'Se iniciará la descarga de una copia JSON y se borrarán los datos de esta cuenta en la nube y en este dispositivo. Al volver a entrar verás los ejemplos y las preferencias iniciales; tu modo y paleta de color se conservan en este dispositivo. Para recuperar una copia anterior, cancela y elige «Importar respaldo».',
+          confirmText: 'Borrar y cargar ejemplos',
           danger: true,
         });
         if (!confirmed) return;
@@ -504,17 +508,20 @@ export function renderSettingsModule(container) {
         // Red de seguridad (ver docs/decisions.md): un reset ya NO puede ser una pérdida total
         // e irreversible — siempre queda un .json descargado con el estado justo antes de
         // borrar, aunque un bug futuro vuelva a romper algo en el camino.
-        exportBackup();
+        if (!exportBackup()) return;
         const cleared = await StorageService.clear();
         if (!cleared) {
-          showToast('Los datos locales se borraron, pero no se pudo confirmar el borrado en la nube.', { type: 'error' });
+          showToast('No se pudo completar el borrado en la nube. Se conservaron tus datos en este dispositivo.', { type: 'error' });
           return;
         }
         showToast('Respaldo descargado y datos restablecidos. Recargando la aplicación…');
+        // Sin esto la recarga podía servir CSS/JS viejos desde la caché del Service Worker y la
+        // app "volvía al diseño anterior" (ver js/core/app-refresh.js).
+        await refreshAppShell();
         setTimeout(() => window.location.reload(), 900);
       },
     });
-    return renderSection('Restablecer', [row]);
+    return renderSection('Borrado de datos', [row]);
   }
 
   // ---------- Cuenta ----------

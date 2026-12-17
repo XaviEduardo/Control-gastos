@@ -12,11 +12,13 @@ import { showToast } from '../../components/toast.js';
 import { escapeHtml } from '../../core/validators.js';
 import { UNIT_OPTIONS } from './units.js';
 import { describeItem } from './grocery-item-row.js';
+import { itemEffectiveSubtotal } from '../../services/groceryService.js';
+import { formatMoney } from '../../core/currency.js';
 
 /**
  * @param {object} opts { itemId, list, onChange(itemId), onRemove(itemId) }
  */
-export function openShoppingItemSheet({ itemId, list, onChange, onRemove }) {
+export function openShoppingItemSheet({ itemId, list, field, onChange, onRemove }) {
   const item = GroceryListItemRepository.getById(itemId);
   if (!item) return;
   const { name, detail } = describeItem(item);
@@ -30,6 +32,11 @@ export function openShoppingItemSheet({ itemId, list, onChange, onRemove }) {
   form.noValidate = true;
   form.innerHTML = `
     ${detail ? `<p class="text-muted">${escapeHtml(detail)}</p>` : ''}
+    <p class="shop-sheet__subtotal" aria-live="polite"><span>Subtotal</span> <strong data-subtotal></strong> <span class="shop-sheet__subtotal-kind" data-subtotal-kind></span></p>
+    <div>
+      <label for="${formId}-real">Precio real por unidad</label>
+      <input type="number" inputmode="decimal" id="${formId}-real" name="actualPrice" min="0" step="any" placeholder="0.00" value="${escapeHtml(String(item.actualPrice ?? ''))}">
+    </div>
     <div class="form-row">
       <div>
         <label for="${formId}-qty">Cantidad</label>
@@ -40,34 +47,45 @@ export function openShoppingItemSheet({ itemId, list, onChange, onRemove }) {
         <select id="${formId}-unit" name="unit">${UNIT_OPTIONS.map((u) => `<option value="${u.value}"${u.value === item.unit ? ' selected' : ''}>${u.label}</option>`).join('')}</select>
       </div>
     </div>
-    <div class="form-row">
-      <div>
-        <label for="${formId}-real">Precio real por unidad</label>
-        <input type="number" inputmode="decimal" id="${formId}-real" name="actualPrice" min="0" step="0.01" placeholder="Lo que pagaste" value="${escapeHtml(String(item.actualPrice ?? ''))}">
+    ${list.status === 'open' ? `<label class="choice">
+      <input type="checkbox" name="purchased"${item.purchased ? ' checked' : ''}> Ya está en el carrito
+    </label>` : ''}
+    <details class="shop-sheet__details">
+      <summary>Estimación, notas y sucursal</summary>
+      <div class="form-grid">
+        <div>
+          <label for="${formId}-est">Precio estimado por unidad</label>
+          <input type="number" inputmode="decimal" id="${formId}-est" name="estimatedPrice" min="0" step="any" value="${escapeHtml(String(item.estimatedPrice ?? ''))}">
+        </div>
+        <div>
+          <label for="${formId}-notes">Notas</label>
+          <textarea id="${formId}-notes" name="notes" rows="2" placeholder="Ej. la más madura">${escapeHtml(item.notes || '')}</textarea>
+        </div>
+        <div>
+          <label for="${formId}-branch">Sucursal</label>
+          <select id="${formId}-branch" name="branchId">
+            <option value="">Usar la de la lista${activeBranch ? ` (${escapeHtml(activeBranch.name)})` : ''}</option>
+            ${chains.map((chain) => `
+              <optgroup label="${escapeHtml(chain.name)}">
+                ${StoreBranchRepository.forChain(chain.id, { includeInactive: false }).map((b) => `<option value="${escapeHtml(b.id)}"${b.id === item.selectedBranchId ? ' selected' : ''}>${escapeHtml(b.name)}</option>`).join('')}
+              </optgroup>`).join('')}
+          </select>
+        </div>
       </div>
-      <div>
-        <label for="${formId}-est">Precio estimado por unidad</label>
-        <input type="number" inputmode="decimal" id="${formId}-est" name="estimatedPrice" min="0" step="0.01" value="${escapeHtml(String(item.estimatedPrice ?? ''))}">
-      </div>
-    </div>
-    <div>
-      <label for="${formId}-notes">Notas</label>
-      <textarea id="${formId}-notes" name="notes" rows="2" placeholder="Ej. la más madura">${escapeHtml(item.notes || '')}</textarea>
-    </div>
-    <div>
-      <label for="${formId}-branch">Sucursal</label>
-      <select id="${formId}-branch" name="branchId">
-        <option value="">Usar la de la lista${activeBranch ? ` (${escapeHtml(activeBranch.name)})` : ''}</option>
-        ${chains.map((chain) => `
-          <optgroup label="${escapeHtml(chain.name)}">
-            ${StoreBranchRepository.forChain(chain.id, { includeInactive: false }).map((b) => `<option value="${b.id}"${b.id === item.selectedBranchId ? ' selected' : ''}>${escapeHtml(b.name)}</option>`).join('')}
-          </optgroup>`).join('')}
-      </select>
-    </div>
+    </details>
     <p class="form-error hidden" role="alert"></p>
   `;
 
   const errorEl = form.querySelector('.form-error');
+  // Subtotal en vivo (lo calcula groceryService; aquí solo se muestra).
+  function refreshSubtotal() {
+    const current = GroceryListItemRepository.getById(itemId);
+    if (!current) return;
+    form.querySelector('[data-subtotal]').textContent = formatMoney(itemEffectiveSubtotal(current));
+    const hasReal = current.actualPrice !== null && current.actualPrice !== undefined && current.actualPrice !== '';
+    form.querySelector('[data-subtotal-kind]').textContent = hasReal ? '(precio real)' : '(estimado)';
+  }
+  refreshSubtotal();
   function setError(message) {
     errorEl.textContent = message || '';
     errorEl.classList.toggle('hidden', !message);
@@ -77,13 +95,17 @@ export function openShoppingItemSheet({ itemId, list, onChange, onRemove }) {
     setError('');
     const { synced } = updateListItem(itemId, patch);
     if (synced && ('actualPrice' in patch || 'purchased' in patch)) showToast('Precio guardado en Historial');
+    refreshSubtotal();
     onChange(itemId);
   }
 
   function priceField(fieldName, label) {
     form.querySelector(`[name="${fieldName}"]`).addEventListener('change', (event) => {
       const raw = event.target.value;
-      if (raw !== '' && !(Number(raw) >= 0)) { setError(`El ${label} no puede ser negativo.`); return; }
+      if (event.target.validity?.badInput || (raw !== '' && !(Number(raw) >= 0))) {
+        setError(`Escribe un importe válido para el ${label}.`);
+        return;
+      }
       save({ [fieldName]: raw === '' ? null : Number(raw) });
     });
   }
@@ -94,6 +116,7 @@ export function openShoppingItemSheet({ itemId, list, onChange, onRemove }) {
     save({ quantity: value });
   });
   form.querySelector('[name="unit"]').addEventListener('change', (event) => save({ unit: event.target.value }));
+  form.querySelector('[name="purchased"]')?.addEventListener('change', (event) => save({ purchased: event.target.checked }));
   priceField('actualPrice', 'precio real');
   priceField('estimatedPrice', 'precio estimado');
   form.querySelector('[name="notes"]').addEventListener('change', (event) => save({ notes: event.target.value.trim() }));
@@ -101,7 +124,23 @@ export function openShoppingItemSheet({ itemId, list, onChange, onRemove }) {
     const branchId = event.target.value || null;
     save({ selectedStoreId: branchId, selectedBranchId: branchId });
   });
-  form.addEventListener('submit', (event) => { event.preventDefault(); modal.close(); });
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const quantity = form.querySelector('[name="quantity"]');
+    if (!(Number(quantity.value) > 0)) {
+      setError('La cantidad debe ser mayor a 0.');
+      quantity.focus();
+      return;
+    }
+    const invalid = form.querySelector('input:invalid');
+    if (invalid) {
+      const details = invalid.closest('details');
+      if (details) details.open = true;
+      invalid.reportValidity();
+      return;
+    }
+    modal.close();
+  });
   // Cerrar con Escape no dispara "change" del campo enfocado: se marca lo editado y se guarda
   // al cerrar (auto-save sin perder lo último que se escribió).
   form.addEventListener('input', (event) => { event.target.dataset.dirty = '1'; });
@@ -126,6 +165,11 @@ export function openShoppingItemSheet({ itemId, list, onChange, onRemove }) {
   footer.append(removeBtn, doneBtn);
 
   const modal = openModal({ title: name, content: form, footer, onClose: flushDirty });
+  if (field === 'actualPrice') {
+    const input = form.querySelector('[name="actualPrice"]');
+    input.focus();
+    input.select?.();
+  }
   removeBtn.addEventListener('click', () => {
     removing = true;
     modal.close();

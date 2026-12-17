@@ -3,7 +3,7 @@
 // se dejan pasar intactas sin pasar por 'respondWith' en absoluto — esta app sincroniza datos
 // reales en vivo con Supabase, así que esas peticiones NUNCA deben servirse desde caché.
 
-const CACHE_NAME = 'control-gastos-shell-v14';
+const CACHE_NAME = 'control-gastos-shell-v17';
 
 const APP_SHELL = [
   './',
@@ -26,6 +26,7 @@ const APP_SHELL = [
   './css/utilities.css',
   './css/responsive.css',
   './css/overview.css',
+  './css/movements.css',
   './css/auth.css',
   './css/loading.css',
   './js/app.js',
@@ -44,6 +45,7 @@ const APP_SHELL = [
   './js/core/theme.js',
   './js/core/chart-theme.js',
   './js/core/boot-splash.js',
+  './js/core/app-refresh.js',
   './js/data/seed.js',
   './js/components/action-menu.js',
   './js/components/confirm-dialog.js',
@@ -116,17 +118,31 @@ const APP_SHELL = [
   './js/services/remindersService.js',
   './js/services/purchaseObservationService.js',
   './js/services/budgetService.js',
+  './js/services/movementsViewService.js',
   './js/services/financeService.js',
   './js/services/recurrenceService.js',
 ];
 
+// Descarga el app shell saltando la caché HTTP. addAll es atómico: si una petición falla, la
+// caché anterior queda intacta.
+function cacheShell() {
+  return caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL.map((path) => new Request(path, { cache: 'reload' }))));
+}
+
 self.addEventListener('install', (event) => {
   // Sin skipWaiting automático: el SW nuevo espera a que el usuario acepte (mensaje SKIP_WAITING).
-  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)));
+  event.waitUntil(cacheShell());
 });
 
 self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();
+  // Recarga explícita (Restablecer datos / Importar respaldo, ver js/core/app-refresh.js): vuelve
+  // a descargar el app shell para que la recarga no sirva archivos de una versión anterior.
+  if (event.data && event.data.type === 'REFRESH_SHELL') {
+    const port = event.ports && event.ports[0];
+    const reply = (ok) => { if (port) port.postMessage({ ok }); };
+    event.waitUntil(cacheShell().then(() => reply(true), () => reply(false)));
+  }
 });
 
 self.addEventListener('activate', (event) => {
@@ -143,6 +159,6 @@ self.addEventListener('fetch', (event) => {
   if (requestUrl.origin !== self.location.origin) return;
 
   event.respondWith(
-    caches.match(event.request).then((cached) => cached || fetch(event.request)),
+    caches.match(event.request, { cacheName: CACHE_NAME }).then((cached) => cached || fetch(event.request)),
   );
 });

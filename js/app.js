@@ -1,6 +1,6 @@
 import StorageService from './core/storage.js';
 import State from './core/state.js';
-import { on } from './core/events.js';
+import { emit, on } from './core/events.js';
 import { registerRoute, initRouter, rerenderCurrentRoute } from './core/router.js';
 import { formatDateShort } from './core/dates.js';
 import { renderEmptyState } from './components/empty-state.js';
@@ -229,8 +229,6 @@ function updatePageHeader(path) {
     if (active) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   });
-
-
 }
 
 function updateLastSavedLabel() {
@@ -368,7 +366,11 @@ function setupQuickAdd() {
   document.querySelectorAll('[data-quick-add]').forEach((button) => {
     button.disabled = false;
     button.addEventListener('click', () => {
-      openMovementForm({ type: 'expense', quick: true, onSaved: rerenderCurrentRoute });
+      openMovementForm({ type: 'expense', quick: true, onSaved: () => {
+        const path = window.location.hash.slice(1).split('?')[0];
+        if (['/dashboard', '/semana', '/mes', '/presupuesto', '/reportes'].includes(path)) rerenderCurrentRoute();
+        else emit('expense:quick-added');
+      } });
     });
   });
 }

@@ -64,7 +64,7 @@ export function renderWeeklyModule(container) {
     wrap.className = 'dashboard-header mb-md';
     wrap.innerHTML = `
       <div class="dashboard-header__eyebrow">Finanzas</div>
-      <h2 class="dashboard-header__title">Semana</h2>
+      <h2 class="dashboard-header__title">Resumen semanal</h2>
     `;
     return wrap;
   }
@@ -117,9 +117,9 @@ export function renderWeeklyModule(container) {
 
     nav.append(prevBtn, label, nextBtn);
 
-    const jump = document.createElement('div');
-    jump.className = 'period-nav__jump mt-md';
-    jump.innerHTML = `<label for="weekJump">Ir a la semana que contiene:</label><input type="date" id="weekJump" value="${toISODate(referenceDate)}">`;
+    const jump = document.createElement('details');
+    jump.className = 'period-picker';
+    jump.innerHTML = `<summary>Cambiar de semana</summary><div class="period-nav__jump"><label for="weekJump">Elegir una fecha</label><input type="date" id="weekJump" value="${toISODate(referenceDate)}"></div>`;
     jump.querySelector('#weekJump').addEventListener('change', (e) => goToDate(e.target.value));
 
     wrap.append(nav, jump);

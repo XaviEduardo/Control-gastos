@@ -84,7 +84,7 @@ export function renderMonthlyModule(container) {
     wrap.className = 'dashboard-header mb-md';
     wrap.innerHTML = `
       <div class="dashboard-header__eyebrow">Finanzas</div>
-      <h2 class="dashboard-header__title">Mes</h2>
+      <h2 class="dashboard-header__title">Resumen mensual</h2>
     `;
     return wrap;
   }

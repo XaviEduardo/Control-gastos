@@ -76,11 +76,28 @@ eq('compat getTheme', theme.getTheme(), 'light');
 theme.setTheme('dark');
 eq('compat setTheme', [State.getSettings().mode, root().getAttribute('data-theme')], ['dark', 'dark']);
 
-// Documento nuevo sin apariencia: defecto (system/indigo) aunque el espejo tenga otra cosa.
-State.__reset({});
+// Regresión "Restablecer datos vuelve al diseño viejo": un documento sin apariencia (seed nuevo
+// tras el reset) conserva la del espejo de este dispositivo y no escribe el documento.
+State.__reset({ currency: 'MXN', sidebarCollapsed: false });
 __store['cg:appearance'] = JSON.stringify({ mode: 'dark', palette: 'violeta' });
-theme.applyTheme();
-eq('doc vacío manda (defecto)', JSON.parse(__store['cg:appearance']), { mode: 'system', palette: 'indigo' });
+__resetDom();
+eq('seed sin apariencia conserva espejo', theme.applyTheme(), { mode: 'dark', palette: 'violeta' });
+eq('seed: DOM con espejo', [root().getAttribute('data-theme'), root().getAttribute('data-palette')], ['dark', 'violeta']);
+eq('seed: espejo intacto', JSON.parse(__store['cg:appearance']), { mode: 'dark', palette: 'violeta' });
+eq('seed: no escribe documento', State.__writes.length, 0);
+eq('seed: getAppearance usa espejo', theme.getAppearance(), { mode: 'dark', palette: 'violeta' });
+theme.setPalette('oceano');
+eq('seed: cambiar paleta conserva modo del espejo', State.getSettings(), { currency: 'MXN', sidebarCollapsed: false, mode: 'dark', theme: 'dark', palette: 'oceano' });
+eq('hasStoredAppearance', [theme.hasStoredAppearance({}), theme.hasStoredAppearance({ palette: 'oceano' }), theme.hasStoredAppearance({ theme: 'light' })], [false, true, true]);
+// Documento sin apariencia y sin espejo: defecto (system/indigo).
+State.__reset({});
+delete __store['cg:appearance'];
+eq('doc vacío sin espejo → defecto', theme.applyTheme(), { mode: 'system', palette: 'indigo' });
+eq('doc vacío sin espejo escribe espejo defecto', JSON.parse(__store['cg:appearance']), { mode: 'system', palette: 'indigo' });
+// Documento con apariencia manda sobre el espejo.
+State.__reset({ palette: 'grafito' });
+__store['cg:appearance'] = JSON.stringify({ mode: 'dark', palette: 'violeta' });
+eq('doc con paleta manda', theme.applyTheme(), { mode: 'system', palette: 'grafito' });
 
 // Espejo bloqueado: no lanza.
 const saved = globalThis.localStorage;

@@ -1,8 +1,3 @@
-// Secciones de Reportes relacionadas con Mandado: principales productos, evolución de
-// precios, tiendas más económicas y ahorro potencial — extraído de reports.module.js en
-// V2-9 (refactor focalizado, sin cambiar comportamiento). `Chart` es un global cargado por
-// CDN en index.html (ver dashboard.module.js).
-
 import ProductRepository from '../grocery/product.repository.js';
 import GroceryListRepository from '../grocery/grocery-list.repository.js';
 import StoreRepository from '../stores/store.repository.js';
@@ -15,7 +10,8 @@ import { renderEmptyState } from '../../components/empty-state.js';
 import { formatMoney } from '../../core/currency.js';
 import { formatDateShort, parseFlexibleDate } from '../../core/dates.js';
 import { escapeHtml } from '../../core/validators.js';
-import { getChartPalette, getChartOptions } from '../../core/chart-theme.js';
+import { getChartPalette } from '../../core/chart-theme.js';
+import { renderSeries } from './reports-charts.js';
 
 function listsInPeriod(period) {
   const [start, end] = getPeriodRange(period);
@@ -48,14 +44,15 @@ function topProducts(period, limit = 5) {
 export function renderTopProducts(period) {
   const card = document.createElement('div');
   card.className = 'card mb-md';
-  card.innerHTML = '<div class="card-title mb-md">Principales productos del mandado (este periodo)</div>';
+  card.innerHTML = '<h3 class="card-title mb-md">Productos con mayor gasto</h3>';
 
   const entries = topProducts(period);
   if (!entries.length) {
     card.appendChild(renderEmptyState({
       iconMarkup: 'box',
       title: 'Sin datos de mandado en este periodo',
-      message: 'Registra cantidades y precios en tus listas de mandado (Mandado > Mi lista) para ver aquí tus productos principales.',
+      message: 'Agrega cantidades y precios a tu lista.',
+      action: { label: 'Mi lista', href: '#/mandado/lista' },
     }));
     return card;
   }
@@ -79,21 +76,22 @@ export function renderTopProducts(period) {
 // que el módulo principal destruye en cada render.
 export function renderPriceEvolutionSection(parent, state, charts, onChange) {
   const wrap = document.createElement('div');
-  wrap.className = 'card mb-md';
+  wrap.className = 'card overview-prices';
   parent.appendChild(wrap); // insertar antes de instanciar Chart.js (evita canvas 0x0)
 
   const products = ProductRepository.list({ includeInactive: false }).filter((p) => PriceRepository.forProduct(p.id).length);
   const header = document.createElement('div');
   header.className = 'flex justify-between items-center gap-sm mb-md';
   header.style.flexWrap = 'wrap';
-  header.innerHTML = '<div class="card-title">Evolución de precios</div>';
+  header.innerHTML = '<h3 class="card-title">Evolución de precios</h3>';
   wrap.appendChild(header);
 
   if (!products.length) {
     wrap.appendChild(renderEmptyState({
       iconMarkup: 'trending-up',
       title: 'Sin precios registrados todavía',
-      message: 'Registra precios desde Mandado > Historial de precios.',
+      message: 'Guarda precios de un producto para ver cómo cambian.',
+      action: { label: 'Historial de precios', href: '#/mandado/historial' },
     }));
     return;
   }
@@ -106,7 +104,7 @@ export function renderPriceEvolutionSection(parent, state, charts, onChange) {
   selectWrap.className = 'flex items-center gap-sm mb-md';
   selectWrap.innerHTML = '<label for="reportsPriceProduct" style="margin:0;">Producto</label><select id="reportsPriceProduct"></select>';
   const select = selectWrap.querySelector('select');
-  select.innerHTML = products.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join('');
+  select.innerHTML = products.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join('');
   select.value = state.selectedPriceProductId;
   select.addEventListener('change', () => { state.selectedPriceProductId = select.value; onChange(); });
   wrap.appendChild(selectWrap);
@@ -135,10 +133,10 @@ export function renderPriceEvolutionSection(parent, state, charts, onChange) {
   const storeIds = [...new Set(sorted.map((p) => p.storeId))];
   const baseUnit = normalizePrice(sorted[0].price, sorted[0].quantity, sorted[0].unit)?.baseUnit || '';
 
-  const chartWrapper = document.createElement('div');
-  chartWrapper.className = 'chart-wrapper';
-  chartWrapper.innerHTML = '<canvas></canvas>';
-  wrap.appendChild(chartWrapper); // insertar antes de instanciar Chart.js (evita canvas 0x0)
+  const note = document.createElement('p');
+  note.className = 'overview-caption';
+  note.textContent = `Precio por ${baseUnit} en cada tienda`;
+  wrap.appendChild(note);
 
   const chartColors = getChartPalette();
   const datasets = storeIds.map((storeId, i) => {
@@ -152,18 +150,13 @@ export function renderPriceEvolutionSection(parent, state, charts, onChange) {
       label: store?.name || 'Tienda',
       data: dateLabels.map((d) => (byDate.has(d) ? byDate.get(d) : null)),
       borderColor: chartColors[i % chartColors.length],
-      backgroundColor: 'transparent',
+      backgroundColor: chartColors[i % chartColors.length],
       spanGaps: false,
       tension: 0.2,
     };
   });
 
-  const ctx = chartWrapper.querySelector('canvas').getContext('2d');
-  charts.push(new Chart(ctx, {
-    type: 'line',
-    data: { labels: dateLabels.map((d) => formatDateShort(d)), datasets },
-    options: getChartOptions({ yBeginAtZero: true, yTitle: `$/${baseUnit}` }),
-  }));
+  renderSeries(wrap, charts, { labels: dateLabels.map(formatDateShort), datasets, unit: baseUnit });
 }
 
 // ---------- Tiendas más económicas (cuando existan datos suficientes) ----------
@@ -195,7 +188,7 @@ function cheapestStores(limit = 5) {
 export function renderCheapestStores() {
   const card = document.createElement('div');
   card.className = 'card mb-md';
-  card.innerHTML = '<div class="card-title mb-md">Tiendas más económicas</div>';
+  card.innerHTML = '<h3 class="card-title mb-md">Tiendas más económicas</h3>';
 
   const { ranked, comparableProducts } = cheapestStores();
   if (!comparableProducts) {
@@ -209,14 +202,14 @@ export function renderCheapestStores() {
 
   const p = document.createElement('p');
   p.className = 'text-muted mb-md';
-  p.textContent = `Con base en ${comparableProducts} producto(s) con precio en 2 o más tiendas — cuenta cuántas veces cada tienda tuvo el mejor precio normalizado.`;
+  p.textContent = `Veces que cada tienda ofreció el precio más bajo por unidad en ${comparableProducts} ${comparableProducts === 1 ? 'comparación' : 'comparaciones'} entre tiendas.`;
   card.appendChild(p);
 
   const list = document.createElement('ul');
   list.className = 'breakdown-list';
   ranked.forEach(({ store, wins }) => {
     const li = document.createElement('li');
-    li.innerHTML = `<span>${escapeHtml(store.name)}</span><span>${wins} producto(s) más baratos</span>`;
+    li.innerHTML = `<span>${escapeHtml(store.name)}</span><span>${wins} ${wins === 1 ? 'vez' : 'veces'}</span>`;
     list.appendChild(li);
   });
   card.appendChild(list);
@@ -228,14 +221,15 @@ export function renderCheapestStores() {
 export function renderSavingsSection(period) {
   const card = document.createElement('div');
   card.className = 'card';
-  card.innerHTML = '<div class="card-title mb-md">Ahorro potencial (comparador de precios)</div>';
+  card.innerHTML = '<h3 class="card-title mb-md">Ahorro potencial</h3>';
 
   const lists = listsInPeriod(period);
   if (!lists.length) {
     card.appendChild(renderEmptyState({
       iconMarkup: 'wallet',
       title: 'Sin listas de mandado en este periodo',
-      message: 'Crea una lista en Mandado > Mi lista para ver aquí el ahorro potencial.',
+      message: 'Crea una lista para comparar precios entre tiendas.',
+      action: { label: 'Armar mandado', href: '#/mandado/armar' },
     }));
     return card;
   }
@@ -247,7 +241,7 @@ export function renderSavingsSection(period) {
     card.appendChild(renderEmptyState({
       iconMarkup: 'wallet',
       title: 'Sin datos suficientes para calcular ahorro',
-      message: 'Ninguna tienda tiene precio registrado para todos los productos comparables de tus listas de este periodo todavía.',
+      message: 'Faltan precios para comparar toda la lista en una sola tienda.',
     }));
     return card;
   }
@@ -255,7 +249,7 @@ export function renderSavingsSection(period) {
   const totalSavings = withSavings.reduce((sum, r) => sum + r.result.potentialSavings, 0);
   const totalP = document.createElement('p');
   totalP.className = 'mb-md';
-  totalP.innerHTML = `<strong>Ahorro potencial total del periodo:</strong> ${formatMoney(totalSavings)} (comparando la mejor tienda única contra la compra optimizada por producto)`;
+  totalP.innerHTML = `<strong>${formatMoney(totalSavings)}</strong> si eliges la tienda más barata para cada producto en vez de hacer toda la compra en una sola tienda.`;
   card.appendChild(totalP);
 
   const list = document.createElement('ul');

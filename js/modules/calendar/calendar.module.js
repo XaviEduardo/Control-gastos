@@ -2,6 +2,7 @@
 // recurrenceService). No crea ninguna colección propia — solo lee/escribe a través de
 // IncomeRepository/ExpenseRepository, igual que las pantallas de Ingresos/Gastos.
 
+import { on } from '../../core/events.js';
 import State from '../../core/state.js';
 import { renderMonthYearNav } from '../../components/month-year-nav.js';
 import { renderEmptyState } from '../../components/empty-state.js';
@@ -299,4 +300,5 @@ export function renderCalendarModule(container) {
   }
 
   render();
+  return on('expense:quick-added', render);
 }

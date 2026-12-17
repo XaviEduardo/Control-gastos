@@ -140,7 +140,12 @@ function ensureSystemListener() {
 // ---------- API pública ----------
 
 export function getAppearance() {
-  return appearanceFromSettings(State.getSettings());
+  const settings = State.getSettings();
+  if (!hasStoredAppearance(settings)) {
+    const mirror = readMirror();
+    if (mirror) return mirror;
+  }
+  return appearanceFromSettings(settings);
 }
 
 export function setAppearance(partial) {
@@ -158,12 +163,24 @@ export function setPalette(palette) { return setAppearance({ palette }); }
 export function getTheme() { return getAppearance().mode; }
 export function setTheme(mode) { return setMode(mode); }
 
-// Bootstrap tras State.init(): el documento manda. Si el espejo local difiere (otro usuario en
-// este dispositivo, o cambio hecho en otro dispositivo), se actualiza. No escribe en el
-// documento: solo lee lo guardado (un documento previo a T9 sigue leyéndose vía `theme`).
+/** ¿El documento guarda alguna preferencia de apariencia? Un documento recién sembrado (usuario
+ * nuevo o "Restablecer datos") no trae `mode`/`theme`/`palette`. */
+export function hasStoredAppearance(settings = {}) {
+  return ['mode', 'theme', 'palette'].some((key) => settings?.[key] !== undefined && settings?.[key] !== null && settings?.[key] !== '');
+}
+
+// Bootstrap tras State.init(): si el documento guarda apariencia, manda; si el espejo local
+// difiere (otro usuario en este dispositivo, o cambio hecho en otro dispositivo), se actualiza.
+// Si el documento NO guarda apariencia (seed nuevo, p. ej. tras "Restablecer datos"), se conserva
+// la del espejo de este dispositivo: antes el seed sin preferencias volvía a Índigo/Sistema y
+// pisaba el espejo, y tras un restablecimiento la app parecía "el diseño viejo".
+// Nunca escribe en el documento: solo lee lo guardado (un documento previo a T9 sigue
+// leyéndose vía `theme`); el documento recibe la apariencia la próxima vez que el usuario la
+// cambie en Configuración.
 export function applyTheme() {
+  const mirror = readMirror();
   const appearance = getAppearance();
-  if (!sameAppearance(readMirror(), appearance)) writeMirror(appearance);
+  if (!sameAppearance(mirror, appearance)) writeMirror(appearance);
   applyToDocument(appearance);
   ensureSystemListener();
   return appearance;

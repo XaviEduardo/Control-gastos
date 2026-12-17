@@ -161,3 +161,16 @@
   .app-header { padding-right: var(--space-md); padding-left: var(--space-md); }
   .empty-state { margin: var(--space-lg) auto; padding: var(--space-lg); }
 }
+
+@media (max-width: 639px) {
+  .settings-row--control { display: grid; grid-template-columns: auto minmax(0, 1fr); }
+  .settings-row--control select { grid-column: 1 / -1; max-width: 100%; }
+  .calendar-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+  .calendar-day { aspect-ratio: auto; min-height: var(--control-height); min-width: 0; }
+  .toolbar > .flex { min-width: 0; max-width: 100%; flex-wrap: wrap; }
+  .toolbar > .flex:has(input[type="search"]) { width: 100%; }
+  .toolbar input[type="search"], .toolbar select { flex: 1 1 135px; min-width: 0; }
+  .table-wrapper:not(:has(.responsive-card-list)) .data-table { display: table; }
+  .modal--form .modal-body { padding: var(--space-md); }
+  .progress-summary-card__value-row { flex-wrap: wrap; }
+}

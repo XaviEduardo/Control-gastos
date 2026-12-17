@@ -1,0 +1,187 @@
+/* Inicio y Reportes se adaptan al ancho que deja el menú lateral. */
+.overview {
+  container: overview / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.overview :is(.card, .kpi-card, .progress-summary-card) {
+  min-width: 0;
+  padding: var(--space-md);
+  margin-bottom: 0;
+}
+.overview :is(.kpi-card__value, .progress-summary-card__value) {
+  font-size: var(--font-size-xl);
+  line-height: var(--line-height-tight);
+}
+.overview :is(.progress-summary-card__title, .kpi-card__label) { font-size: var(--font-size-md); }
+.overview .progress-summary-card__header { margin-bottom: var(--space-sm); }
+.overview .progress-summary-card__value-row { flex-wrap: wrap; }
+.overview .progress-bar { margin-top: var(--space-sm); }
+.overview .kpi-card__icon { width: 34px; height: 34px; }
+.overview :is(.kpi-card__delta, .progress-summary-card__footnote) { font-size: var(--font-size-xs); }
+.overview-row, .overview-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+.overview-header > .card, .overview-filters > .card {
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+.overview-header > .card { flex: 1 1 280px; }
+.overview .period-nav__label { min-height: var(--control-height); }
+.overview .period-nav__jump { margin-top: var(--space-sm); }
+.overview .period-nav__jump :is(input, select) { min-width: 0; flex: 1 1 90px; }
+.overview-link, .overview summary {
+  min-height: var(--control-height);
+  color: var(--color-primary);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+}
+.overview-link { display: inline-flex; align-items: center; gap: var(--space-xs); }
+.overview summary { padding-block: 12px; }
+.overview-link:hover, .overview summary:hover { text-decoration: underline; }
+.overview details { margin-top: var(--space-sm); border-top: 1px solid var(--color-border); }
+.overview-caption { display: block; }
+.overview-caption, .overview-week .overview-row {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+.overview-pair, .overview-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-md);
+}
+.overview .overview-balance {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  background: var(--color-primary-strong);
+  background-image: radial-gradient(ellipse at top right, color-mix(in srgb, var(--color-primary) 26%, transparent), transparent 72%);
+  padding: clamp(18px, 3cqi, 32px);
+  border-radius: var(--radius-lg);
+}
+.overview-balance .kpi-card__header { align-items: center; }
+.overview-balance > .kpi-card__value { font-size: clamp(1.875rem, 5cqi, 2.625rem); margin-top: 0; letter-spacing: -0.035em; }
+.overview-balance .kpi-card__label, .overview-balance .kpi-card__delta { color: rgb(255 255 255 / 88%); }
+.overview-balance__amounts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-top: 1px solid rgb(255 255 255 / 24%);
+  gap: var(--space-md);
+  margin-top: var(--space-md);
+  padding-top: var(--space-md);
+}
+.overview-balance__amounts .kpi-card { padding: 0; background: none; border: 0; box-shadow: none; }
+.overview-balance__amounts .kpi-card__header { flex-direction: row-reverse; justify-content: flex-end; gap: 6px; }
+.overview-balance__amounts .kpi-card__label { font-size: var(--font-size-sm); }
+.overview-balance__amounts .kpi-card__icon { width: auto; height: auto; background: none; }
+.overview-balance__amounts .kpi-card__value { margin-top: var(--space-xs); font-size: clamp(1rem, 2.4cqi, 1.25rem); }
+.overview .overview-week { padding-bottom: var(--space-xs); }
+.overview-shopping {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  transition: border-color var(--transition-fast);
+}
+.overview-shopping:hover { border-color: var(--color-primary); }
+.overview-shopping > .icon { color: var(--color-primary); }
+.overview .overview-payments { padding-block: var(--space-sm); }
+.overview-payments .overview-caption { margin-bottom: var(--space-sm); }
+.overview-payment {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding-block: 10px;
+  font-size: var(--font-size-sm);
+}
+.overview-payment + .overview-payment { border-top: 1px solid var(--color-border); }
+.overview-payment time {
+  text-align: center;
+  padding: 5px;
+  min-width: 52px;
+  font-weight: var(--font-weight-medium);
+  background: var(--color-surface-secondary);
+  border-radius: var(--radius-sm);
+}
+.overview-payment time.is-today { color: var(--color-danger); background: var(--color-danger-soft); }
+.overview .overview-payment strong { text-align: right; max-width: 16ch; }
+
+.overview .charts-grid, .overview-insights {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-md);
+  margin-bottom: 0;
+}
+.overview .chart-card { container-type: inline-size; }
+.overview .chart-card .overview-caption { margin-block: 2px var(--space-md); }
+.overview .chart-wrapper { min-width: 0; height: 220px; }
+.overview-distribution { display: grid; align-items: start; gap: var(--space-md); }
+.overview-distribution .chart-wrapper { height: 148px; }
+.overview .breakdown-list { gap: 0; min-width: 0; }
+.overview .breakdown-list li { align-items: baseline; gap: var(--space-sm); padding-block: var(--space-sm); }
+.overview .breakdown-list li + li { border-top: 1px solid var(--color-border); }
+.overview .breakdown-list li > :last-child { flex-shrink: 0; max-width: 50%; text-align: right; font-weight: var(--font-weight-medium); }
+.overview-distribution li::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  background: var(--series-color);
+  flex: none;
+  border-radius: 50%;
+}
+.overview-distribution li span { flex: 1; }
+.overview .overview-values { margin-bottom: calc(-1 * var(--space-sm)); }
+.overview-filters { display: grid; align-items: center; gap: 12px; }
+.overview-filters__toggle {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.overview-filters__toggle button { padding-inline: var(--space-xs); }
+.overview-filters :is(input, select), .overview-prices select { min-height: var(--control-height); min-width: 0; }
+.overview-filters label { flex: none; }
+.overview .empty-state { margin: 0 auto; padding: var(--space-md) 0; }
+.overview .empty-state__title { font-size: var(--font-size-md); }
+.overview .empty-state__message { font-size: var(--font-size-sm); }
+.overview .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 0; }
+.overview .stats-grid .kpi-card__icon { display: none; }
+.overview .stats-grid .kpi-card__value { font-size: clamp(1rem, 3cqi, 1.375rem); }
+.overview .stats-grid > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+
+@container (min-width: 390px) {
+  .overview-distribution { grid-template-columns: 34% minmax(0, 1fr); align-items: center; }
+}
+@container overview (min-width: 510px) {
+  .overview-header > .card { flex: 0 1 310px; }
+  .overview .stats-grid .kpi-card__icon { display: flex; }
+}
+@container overview (min-width: 680px) {
+  .overview-pair, .overview .charts-grid, .overview-insights { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .overview-pair > :only-child, .overview-reports .charts-grid > :first-child { grid-column: 1 / -1; }
+  .overview-filters { grid-template-columns: minmax(250px, 320px) minmax(260px, 340px); justify-content: space-between; }
+  .overview .stats-grid { grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); }
+  .overview .stats-grid > :last-child:nth-child(odd) { grid-column: auto; }
+  .overview :is(.chart-card, .overview-prices) > .chart-wrapper { height: 240px; }
+}
+
+.overview-start {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  color: white;
+  margin-top: var(--space-sm);
+}
+.overview-start p { width: 100%; font-size: var(--font-size-sm); }
+.overview-start .btn { background: rgb(255 255 255 / 13%); border-color: rgb(255 255 255 / 42%); color: white; }
+.overview-start .btn:hover { background: rgb(255 255 255 / 21%); }
+.overview-start .btn:focus-visible { outline-color: white; }

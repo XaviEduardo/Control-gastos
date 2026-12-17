@@ -61,4 +61,13 @@ function duplicate(id) {
   return copy;
 }
 
-export default { list, getById, create, update, remove, duplicate };
+// Deshacer una eliminación: vuelve a insertar el gasto (mismo id, así siguen valiendo sus
+// referencias, p. ej. linkedExpenseId de una lista de mandado) y sus pagos registrados.
+function restore(snapshot, payments = []) {
+  if (!snapshot?.id) return null;
+  if (!getById(snapshot.id)) State.setCollection(COLLECTION, [...list(), { ...snapshot }]);
+  ExpensePaymentRepository.restoreMany(payments.filter((p) => p.expenseId === snapshot.id));
+  return getById(snapshot.id);
+}
+
+export default { list, getById, create, update, remove, duplicate, restore };

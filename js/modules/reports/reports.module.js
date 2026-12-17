@@ -1,15 +1,10 @@
-// Reportes: solo lectura y presentación. TODOS los cálculos vienen de financeService /
-// groceryService / comparisonService / priceService — este módulo no reimplementa sumas,
-// normalización de precios ni recurrencias (ver docs/architecture.md).
-// `Chart` es un global cargado por CDN en index.html (ver dashboard.module.js).
-
 import State from '../../core/state.js';
-import { totalIncome, totalExpenses, mandadoTotal, previousPeriod } from '../../services/financeService.js';
+import { totalIncome, totalExpenses, mandadoTotal, previousPeriod, balance, getPeriodRange } from '../../services/financeService.js';
 import { renderEmptyState } from '../../components/empty-state.js';
 import { renderStatCard } from '../../components/stat-card.js';
 import { renderMonthYearNav } from '../../components/month-year-nav.js';
 import { formatMoney, kpiDelta } from '../../core/currency.js';
-import { toISODate, parseFlexibleDate } from '../../core/dates.js';
+import { toISODate, parseFlexibleDate, formatDateShort } from '../../core/dates.js';
 import { renderCategoryChart, renderIncomeChart, renderTrendChart } from './reports-charts.js';
 import {
   renderTopProducts, renderPriceEvolutionSection, renderCheapestStores, renderSavingsSection,
@@ -28,7 +23,7 @@ export function renderReportsModule(container) {
   let charts = [];
 
   const root = document.createElement('div');
-  root.className = 'module-view';
+  root.className = 'module-view overview overview-reports';
   container.appendChild(root);
 
   function destroyCharts() {
@@ -51,66 +46,70 @@ export function renderReportsModule(container) {
     return { type: 'month', date: new Date(year, month, 1) };
   }
 
-  // Dashboard = estado actual; Reportes = análisis histórico (ver rediseño PASS 5) — mismo
-  // encabezado que Dashboard/Calendario/Configuración para que se sienta el mismo producto,
-  // pero con su propio subtítulo.
-  function renderHeader() {
-    const wrap = document.createElement('div');
-    wrap.className = 'dashboard-header mb-md';
-    wrap.innerHTML = `
-      <div class="dashboard-header__eyebrow">Reportes</div>
-      <h2 class="dashboard-header__title">Análisis histórico</h2>
-    `;
-    return wrap;
-  }
-
   function render() {
     destroyCharts();
-    root.innerHTML = '';
+    root.replaceChildren();
+    const period = currentPeriod();
+    const [start, end] = getPeriodRange(period);
+    const heading = document.createElement('h2');
+    heading.className = 'section-title';
+    heading.textContent = `Resumen del ${formatDateShort(start)} al ${formatDateShort(end)}`;
+    root.append(renderPeriodSelector(), heading);
 
-    const hasAnyData = State.getCollection('incomes').length > 0 || State.getCollection('expenses').length > 0;
-    if (!hasAnyData) {
+    if (State.getCollection('incomes').length || State.getCollection('expenses').length) {
+      root.appendChild(renderSummary(period));
+      const grid = document.createElement('div');
+      grid.className = 'charts-grid';
+      root.appendChild(grid);
+      renderTrendChart(grid, period, charts);
+      renderCategoryChart(grid, period, charts);
+      renderIncomeChart(grid, period, charts);
+    } else {
       root.appendChild(renderEmptyState({
         iconMarkup: 'bar-chart',
-        title: 'Todavía no hay datos para generar reportes',
-        message: 'Agrega ingresos y gastos para ver aquí tus reportes.',
+        title: 'Aún no hay movimientos',
+        message: 'Registra un ingreso o gasto para comparar periodos.',
+        action: { label: 'Ir a Movimientos', href: '#/movimientos' },
       }));
-      return;
     }
 
-    const period = currentPeriod();
-
-    root.appendChild(renderHeader());
-    root.appendChild(renderPeriodSelector());
-    root.appendChild(renderSummary(period));
-
-    const chartsGrid = document.createElement('div');
-    chartsGrid.className = 'charts-grid mb-md';
-    root.appendChild(chartsGrid);
-    renderCategoryChart(chartsGrid, period, charts);
-    renderIncomeChart(chartsGrid, period, charts);
-    renderTrendChart(chartsGrid, period, charts, PERIOD_LABELS[period.type].toLowerCase());
-
-    root.appendChild(renderTopProducts(period));
-    renderPriceEvolutionSection(root, priceEvolutionState, charts, render);
+    const grocery = document.createElement('div');
+    grocery.className = 'overview-insights';
+    grocery.append(renderTopProducts(period), renderSavingsSection(period));
+    root.appendChild(grocery);
+    const prices = document.createElement('div');
+    prices.innerHTML = '<h2 class="section-title">Precios y tiendas</h2><p class="overview-caption">Todo tu historial, sin el filtro de fechas.</p>';
+    root.appendChild(prices);
+    renderPriceEvolutionSection(root, priceEvolutionState, charts, () => {
+      render();
+      root.querySelector('#reportsPriceProduct')?.focus({ preventScroll: true });
+    });
     root.appendChild(renderCheapestStores());
-    root.appendChild(renderSavingsSection(period));
   }
 
   // ---------- Selector de periodo (Semana / Mes / Año) ----------
 
   function renderPeriodSelector() {
     const card = document.createElement('div');
-    card.className = 'card mb-md';
+    card.className = 'card overview-filters';
 
     const toggle = document.createElement('div');
-    toggle.className = 'flex flex-wrap gap-sm mb-md';
+    toggle.className = 'filter-switch overview-filters__toggle';
+    toggle.setAttribute('role', 'group');
+    toggle.setAttribute('aria-label', 'Periodo del reporte');
     Object.entries(PERIOD_LABELS).forEach(([type, label]) => {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `btn ${periodType === type ? 'btn--primary' : 'btn--ghost'}`;
+      btn.className = 'filter-switch__button';
       btn.textContent = label;
-      btn.addEventListener('click', () => { periodType = type; persist(); render(); });
+      btn.setAttribute('aria-pressed', String(periodType === type));
+      btn.addEventListener('click', () => {
+        if (periodType === type) return;
+        periodType = type;
+        persist();
+        render();
+        root.querySelector('.overview-filters__toggle [aria-pressed="true"]').focus({ preventScroll: true });
+      });
       toggle.appendChild(btn);
     });
     card.appendChild(toggle);
@@ -122,7 +121,7 @@ export function renderReportsModule(container) {
     } else if (periodType === 'week') {
       const wrap = document.createElement('div');
       wrap.className = 'flex items-center gap-sm';
-      wrap.innerHTML = `<label for="reportsWeekInput" style="margin:0;">Semana que contiene:</label><input type="date" id="reportsWeekInput" value="${toISODate(weekReferenceDate)}">`;
+      wrap.innerHTML = `<label for="reportsWeekInput" style="margin:0;">Fecha de la semana</label><input type="date" id="reportsWeekInput" value="${toISODate(weekReferenceDate)}">`;
       wrap.querySelector('input').addEventListener('change', (e) => {
         if (e.target.value) { weekReferenceDate = parseFlexibleDate(e.target.value); persist(); render(); }
       });
@@ -130,10 +129,12 @@ export function renderReportsModule(container) {
     } else {
       const wrap = document.createElement('div');
       wrap.className = 'flex items-center gap-sm';
-      wrap.innerHTML = `<label for="reportsYearInput" style="margin:0;">Año</label><input type="number" inputmode="numeric" id="reportsYearInput" step="1" value="${year}">`;
+      wrap.innerHTML = `<label for="reportsYearInput" style="margin:0;">Año</label><input type="number" inputmode="numeric" id="reportsYearInput" step="1">`;
+      wrap.querySelector('input').value = year;
       wrap.querySelector('input').addEventListener('change', (e) => {
         const parsed = Number(e.target.value);
-        if (Number.isInteger(parsed)) { year = parsed; persist(); render(); }
+        if (e.target.value && Number.isInteger(parsed)) { year = parsed; persist(); render(); }
+        else e.target.value = year;
       });
       card.appendChild(wrap);
     }
@@ -148,19 +149,20 @@ export function renderReportsModule(container) {
     const expense = totalExpenses(period);
     const mandado = mandadoTotal(period);
     const prev = previousPeriod(period);
+    const net = balance(period);
     const deltaLabel = `vs ${PERIOD_LABELS[period.type].toLowerCase()} anterior`;
 
     const grid = document.createElement('div');
-    grid.className = 'stats-grid mb-md';
+    grid.className = 'stats-grid';
     grid.appendChild(renderStatCard('Ingresos', formatMoney(income), {
       icon: 'trending-up', iconTone: 'success', delta: kpiDelta(income, totalIncome(prev), { label: deltaLabel }),
     }));
     grid.appendChild(renderStatCard('Gastos', formatMoney(expense), {
       icon: 'trending-down', iconTone: 'danger', delta: kpiDelta(expense, totalExpenses(prev), { invert: true, label: deltaLabel }),
     }));
-    grid.appendChild(renderStatCard('Balance', formatMoney(income - expense), {
+    grid.appendChild(renderStatCard('Saldo', formatMoney(net), {
       icon: 'bank', hero: true,
-      delta: kpiDelta(income - expense, totalIncome(prev) - totalExpenses(prev), { label: deltaLabel }),
+      delta: kpiDelta(net, balance(prev), { label: deltaLabel }),
     }));
     if (mandado !== null) grid.appendChild(renderStatCard('Mandado', formatMoney(mandado), { icon: 'cart' }));
     return grid;

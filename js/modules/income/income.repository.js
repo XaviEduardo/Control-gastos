@@ -64,4 +64,11 @@ function duplicate(id) {
   return copy;
 }
 
-export default { list, getById, create, update, remove, duplicate };
+// Deshacer una eliminación: vuelve a insertar el registro tal cual (mismo id). No duplica.
+function restore(snapshot) {
+  if (!snapshot?.id || getById(snapshot.id)) return getById(snapshot?.id) || null;
+  State.setCollection(COLLECTION, [...list(), { ...snapshot }]);
+  return getById(snapshot.id);
+}
+
+export default { list, getById, create, update, remove, duplicate, restore };

@@ -1,3 +1,4 @@
+import { on } from '../../core/events.js';
 import ExpenseRepository from './expense.repository.js';
 import { createCategoryRepository } from '../shared/category-repository.js';
 import { renderTable } from '../../components/table.js';
@@ -407,4 +408,5 @@ export function renderExpenseModule(container) {
   }
 
   render();
+  return on('expense:quick-added', render);
 }

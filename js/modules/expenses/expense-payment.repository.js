@@ -65,4 +65,15 @@ function reassignFrom(fromExpenseId, toExpenseId, fromDate) {
   return moved;
 }
 
-export default { all, find, isPaid, markPaid, markUnpaid, removeByExpenseId, reassignFrom };
+// Deshacer: re-inserta pagos eliminados (los que ya existan para esa ocurrencia se omiten).
+function restoreMany(payments = []) {
+  const missing = payments.filter((p) => p?.expenseId && !find(p.expenseId, p.occurrenceDate));
+  if (missing.length) State.setCollection(COLLECTION, [...all(), ...missing.map((p) => ({ ...p }))]);
+  return missing.length;
+}
+
+function forExpense(expenseId) {
+  return all().filter((p) => p.expenseId === expenseId);
+}
+
+export default { all, find, isPaid, markPaid, markUnpaid, removeByExpenseId, reassignFrom, restoreMany, forExpense };

@@ -15,7 +15,7 @@
 # Cada suite imprime una linea "RESULT pass=N fail=M"; el runner exige RESULT y exit code 0.
 #
 # Suites: finance-recurrence (TZ: America/New_York, America/Mexico_City, UTC, Australia/Sydney),
-#   movement-series (mismas TZ), migration-v8, grocery-catalog, grocery-builder-shopping,
+#   movement-series (mismas TZ), movements-view (mismas TZ), migration-v8, grocery-catalog, grocery-builder-shopping,
 #   grocery-builder-shopping-ui, ui-components, theme, sync-storage, auth-sw,
 #   palettes-contrast (python3, lee css/), check-static (tests/check-static.sh).
 # Variables: JSC=<ruta de jsc> para sobreescribir; VERBOSE=1 imprime la salida completa de cada suite.
@@ -32,6 +32,7 @@ TZS="America/New_York America/Mexico_City UTC Australia/Sydney"
 SUITES="
 finance-recurrence|.|finance-recurrence.mjs|$TZS
 movement-series|.|movement-series.mjs|$TZS
+movements-view|.|movements-view.mjs|$TZS
 migration-v8|.|migration-v8.mjs|-
 grocery-catalog|.|grocery-catalog.mjs|-
 grocery-builder-shopping|.|grocery-builder-shopping.mjs|-
@@ -64,6 +65,7 @@ mkdir -p "$W"
 prepare() {
   # js/ sin vendor + mock de State
   cp -R "$ROOT/js" "$W/js"
+  cp "$ROOT/sw.js" "$W/sw.js"
   rm -rf "$W/js/vendor"
   cp "$SCRIPT_DIR/mocks/state.mock.js" "$W/js/core/state.js"
   cp "$SCRIPT_DIR/mocks/minidom.mjs" "$SCRIPT_DIR/mocks/theme-dom.js" "$W/"

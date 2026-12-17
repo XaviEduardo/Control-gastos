@@ -154,7 +154,7 @@
   bottom: 0;
   left: 0;
   z-index: 35;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: 1fr minmax(6.5em, 1.25fr) 1fr 1fr 1fr;
   min-height: var(--mobile-nav-height);
   padding: var(--space-xs) var(--space-xs) max(var(--space-xs), env(safe-area-inset-bottom));
   background: var(--color-surface-elevated);

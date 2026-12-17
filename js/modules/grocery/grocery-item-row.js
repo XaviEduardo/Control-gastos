@@ -68,11 +68,14 @@ export function renderItemRow(item, list, { onToggle, onOpen }) {
   `;
   body.addEventListener('click', () => onOpen(item));
 
-  const price = document.createElement('div');
+  const price = document.createElement('button');
+  price.type = 'button';
+  price.setAttribute('aria-label', `Editar precio de ${name}`);
+  price.addEventListener('click', () => onOpen(item, 'actualPrice'));
   price.className = 'shop-row__price';
-  price.innerHTML = subtotal > 0
-    ? `<span class="shop-row__amount">${escapeHtml(formatMoney(subtotal))}</span><span class="shop-row__caption">${isReal ? 'real' : 'est.'}</span>`
-    : '<span class="shop-row__caption">sin precio</span>';
+  price.innerHTML = subtotal > 0 || isReal
+    ? `<span class="shop-row__amount">${escapeHtml(formatMoney(subtotal))}</span><span class="shop-row__caption">${isReal ? 'Total real' : 'Total estimado'}</span>`
+    : '<span class="shop-row__caption">+ Precio</span>';
 
   row.append(check, body, price);
   return row;

@@ -7,7 +7,7 @@ import { showToast } from '../../components/toast.js';
 import { createCategoryRepository } from './category-repository.js';
 import { toISODate, formatDateShort } from '../../core/dates.js';
 import { isRequired, isPositiveNumber, isValidDate, validate, escapeHtml } from '../../core/validators.js';
-import { FREQUENCY_OPTIONS } from '../../services/recurrenceService.js';
+import { FREQUENCY_OPTIONS, frequencyLabel } from '../../services/recurrenceService.js';
 import MovementTemplateRepository from './movement-template.repository.js';
 import { templateToMovementPayload, topExpenseCategories, lastUsedCategoryId } from '../../services/movementTemplateService.js';
 import { saveMovementWithHistory } from './amount-change-dialog.js';
@@ -16,14 +16,19 @@ import ExpenseRepository from '../expenses/expense.repository.js';
 const incomeTypeRepo = createCategoryRepository('incomeTypes');
 const expenseCategoryRepo = createCategoryRepository('expenseCategories');
 
-/** type: 'income'|'expense'. quick (T8): captura rápida de gasto nuevo — monto primero, chips de
- * categorías frecuentes y recurrencia plegada; por defecto activa al crear un gasto. existing: registro a editar (opcional). defaultDate: "YYYY-MM-DD"
- * para prellenar la fecha al crear. onSaved: callback tras guardar exitosamente. */
+/** quick: captura con monto primero y opciones de fecha y repetición plegadas. Se usa por
+ * defecto al crear un gasto. existing: registro a editar. defaultDate: fecha inicial ISO. */
 export function openMovementForm({ type, existing, defaultDate, onSaved, quick }) {
   const isIncome = type === 'income';
-  const isQuick = !existing && !isIncome && quick !== false;
+  const isQuick = !existing && (quick ?? !isIncome);
   const categoryRepo = isIncome ? incomeTypeRepo : expenseCategoryRepo;
   const categories = categoryRepo.list({ includeInactive: false });
+  const existingCategoryId = isIncome ? existing?.incomeTypeId : existing?.categoryId;
+  // Conserva la categoría de un movimiento si fue desactivada después de registrarlo.
+  if (existingCategoryId && !categories.some((category) => category.id === existingCategoryId)) {
+    const currentCategory = categoryRepo.list().find((category) => category.id === existingCategoryId);
+    if (currentCategory) categories.push(currentCategory);
+  }
 
   if (!categories.length) {
     showToast(`Primero agrega ${isIncome ? 'un tipo de ingreso' : 'una categoría de gasto'} desde ${isIncome ? 'Ingresos' : 'Gastos'}.`, { type: 'error' });
@@ -33,43 +38,47 @@ export function openMovementForm({ type, existing, defaultDate, onSaved, quick }
   const formId = `movement-form-${Date.now()}`;
   const form = document.createElement('form');
   form.id = formId;
-  form.className = 'form-grid';
-  const templateHtml = existing ? '' : `
-    <div data-template-picker>
-      <label for="${formId}-template">Usar plantilla (opcional)</label>
+  form.className = isQuick ? 'form-grid movement-form--quick' : 'form-grid';
+  const today = toISODate(new Date());
+  const templates = existing ? [] : MovementTemplateRepository.list({ type });
+  const templateHtml = templates.length ? `
+    <div>
+      <label for="${formId}-template">Plantilla (opcional)</label>
       <select id="${formId}-template" name="templateId">
         <option value="">Captura manual</option>
+        ${templates.map((template) => `<option value="${escapeHtml(template.id)}">${escapeHtml(template.name)}</option>`).join('')}
       </select>
-    </div>
-    `;
+    </div>` : '';
+  const defaultConcept = isIncome ? 'Se usará el tipo de ingreso' : 'Se usará la categoría';
   const descriptionHtml = `
     <div>
       <label for="${formId}-description">Concepto${isQuick ? ' (opcional)' : ''}</label>
-      <input type="text" id="${formId}-description" name="description" ${isQuick ? 'placeholder="Por defecto, el nombre de la categoría"' : 'required'} value="${escapeHtml(existing?.description || '')}">
+      <input type="text" id="${formId}-description" name="description" ${isQuick ? `placeholder="${defaultConcept}"` : 'required'} value="${escapeHtml(existing?.description || '')}">
     </div>`;
   const amountHtml = `
       <div>
-        <label for="${formId}-amount">Cantidad</label>
-        <input type="number" inputmode="decimal" id="${formId}-amount" name="amount" min="0" step="0.01" required value="${existing?.amount ?? ''}">
+        <label for="${formId}-amount">Monto</label>
+        <input type="number" inputmode="decimal" id="${formId}-amount" name="amount" min="0.01" step="0.01" required ${isQuick ? 'placeholder="0.00"' : ''} value="${escapeHtml(existing?.amount ?? '')}">
       </div>`;
   const dateHtml = `
       <div>
         <label for="${formId}-date">Fecha</label>
-        <input type="date" id="${formId}-date" name="date" required value="${existing?.date ? existing.date.slice(0, 10) : (defaultDate || toISODate(new Date()))}">
+        <input type="date" id="${formId}-date" name="date" required value="${escapeHtml(existing?.date ? existing.date.slice(0, 10) : (defaultDate || today))}">
       </div>`;
   const categoryHtml = `
     <div>
-      <label for="${formId}-category">${isIncome ? 'Tipo' : 'Categoría'}</label>
-      <select id="${formId}-category" name="categoryRef"></select>
+      <label for="${formId}-category">${isIncome ? 'Tipo de ingreso' : 'Categoría'}</label>
+      <select id="${formId}-category" name="categoryRef" required></select>
+      ${isQuick && !isIncome ? '<div class="chip-row" role="group" aria-label="Categorías frecuentes" data-category-chips></div>' : ''}
     </div>`;
   const recurrenceHtml = `
     <div>
-      <label for="${formId}-frequency">Recurrencia</label>
+      <label for="${formId}-frequency">Repetición</label>
       <select id="${formId}-frequency" name="frequency"></select>
     </div>
     <div data-custom-rule class="${existing?.frequency === 'custom' ? '' : 'hidden'}">
       <label for="${formId}-interval">Repetir cada (días)</label>
-      <input type="number" inputmode="numeric" id="${formId}-interval" name="intervalDays" min="1" value="${existing?.customRule?.intervalDays || 30}">
+      <input type="number" inputmode="numeric" id="${formId}-interval" name="intervalDays" min="1" value="${escapeHtml(existing?.customRule?.intervalDays || 30)}">
     </div>
     <div data-end-date class="${!existing?.frequency || existing.frequency === 'once' ? 'hidden' : ''}">
       <label for="${formId}-endDate">Termina el (opcional)</label>
@@ -78,22 +87,16 @@ export function openMovementForm({ type, existing, defaultDate, onSaved, quick }
   if (isQuick) {
     form.innerHTML = `
     ${amountHtml}
+    ${categoryHtml}
     ${descriptionHtml}
-    <div>
-      <span class="form-label" id="${formId}-chips-label">${'Categoría'}</span>
-      <div class="chip-row" role="group" aria-labelledby="${formId}-chips-label" data-category-chips></div>
-    </div>
-    <div>
-      <label for="${formId}-category">Otra categoría</label>
-      <select id="${formId}-category" name="categoryRef"></select>
-    </div>
-    ${dateHtml}
-    ${templateHtml}
     <details data-more-options>
-      <summary>Más opciones (recurrencia)</summary>
-      <div class="form-grid">${recurrenceHtml}</div>
+      <summary><span>Fecha y repetición</span><span class="movement-form__summary" data-options-summary></span></summary>
+      <div class="form-grid">
+        <div class="movement-form__schedule">${dateHtml}${recurrenceHtml}</div>
+      </div>
     </details>
-    <p class="form-error hidden"></p>
+    ${templateHtml ? `<details><summary>Usar plantilla</summary><div class="form-grid">${templateHtml}</div></details>` : ''}
+    <p class="form-error hidden" role="alert"></p>
   `;
   } else {
     form.innerHTML = `
@@ -102,23 +105,16 @@ export function openMovementForm({ type, existing, defaultDate, onSaved, quick }
     <div class="form-row">${amountHtml}${dateHtml}</div>
     ${categoryHtml}
     ${recurrenceHtml}
-    <p class="form-error hidden"></p>
+    <p class="form-error hidden" role="alert"></p>
   `;
   }
 
   const categorySelect = form.querySelector(`#${formId}-category`);
-  const existingCategoryId = isIncome ? existing?.incomeTypeId : existing?.categoryId;
-  // Si se edita un movimiento cuya categoría/tipo fue desactivado después, debe seguir
-  // apareciendo como opción (si no, el <select> cae en la primera y reasigna el movimiento).
-  if (existingCategoryId && !categories.some((c) => c.id === existingCategoryId)) {
-    const currentCategory = categoryRepo.list().find((c) => c.id === existingCategoryId);
-    if (currentCategory) categories.push(currentCategory);
-  }
-  categorySelect.innerHTML = categories.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
+  categorySelect.innerHTML = categories.map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`).join('');
   if (existingCategoryId) categorySelect.value = existingCategoryId;
 
-  if (isQuick) {
-    const chipRow = form.querySelector('[data-category-chips]');
+  const chipRow = form.querySelector('[data-category-chips]');
+  if (chipRow) {
     const expenses = ExpenseRepository.list();
     const lastUsed = lastUsedCategoryId(expenses, categories);
     if (lastUsed) categorySelect.value = lastUsed;
@@ -141,15 +137,25 @@ export function openMovementForm({ type, existing, defaultDate, onSaved, quick }
       });
       chipRow.appendChild(chip);
     });
+    chipRow.hidden = !chipRow.childElementCount;
     categorySelect.addEventListener('change', syncChips);
     form.addEventListener('categorysync', syncChips);
     syncChips();
-    form.querySelector(`#${formId}-amount`).addEventListener('keydown', (event) => {
+  }
+
+  const amountInput = form.querySelector(`#${formId}-amount`);
+  const dateInput = form.querySelector(`#${formId}-date`);
+  const moreOptions = form.querySelector('[data-more-options]');
+  if (isQuick) {
+    amountInput.addEventListener('keydown', (event) => {
       if (event.key !== 'Enter') return;
       event.preventDefault();
       if (typeof form.requestSubmit === 'function') form.requestSubmit();
       else form.dispatchEvent(new Event('submit', { cancelable: true }));
     });
+    form.addEventListener('invalid', (event) => {
+      if (moreOptions.contains(event.target)) moreOptions.open = true;
+    }, true);
   }
 
   const freqSelect = form.querySelector(`#${formId}-frequency`);
@@ -157,43 +163,48 @@ export function openMovementForm({ type, existing, defaultDate, onSaved, quick }
   freqSelect.value = existing?.frequency || 'once';
   const customRuleField = form.querySelector('[data-custom-rule]');
   const endDateField = form.querySelector('[data-end-date]');
+  const intervalInput = form.querySelector(`#${formId}-interval`);
+  const endDateInput = form.querySelector(`#${formId}-endDate`);
+  const optionsSummary = form.querySelector('[data-options-summary]');
+  const syncOptionsSummary = () => {
+    if (!optionsSummary) return;
+    const formattedDate = isValidDate(dateInput.value) ? formatDateShort(dateInput.value) : 'Sin fecha';
+    const date = dateInput.value === today ? 'Hoy' : formattedDate;
+    const recurrence = freqSelect.value === 'once' ? 'Sin repetición' : frequencyLabel(freqSelect.value);
+    optionsSummary.textContent = `${date} · ${recurrence}`;
+  };
   const syncFrequencyFields = () => {
-    customRuleField.classList.toggle('hidden', freqSelect.value !== 'custom');
-    endDateField.classList.toggle('hidden', freqSelect.value === 'once');
+    const isCustom = freqSelect.value === 'custom';
+    const isRecurring = freqSelect.value !== 'once';
+    customRuleField.classList.toggle('hidden', !isCustom);
+    endDateField.classList.toggle('hidden', !isRecurring);
+    intervalInput.disabled = !isCustom;
+    endDateInput.disabled = !isRecurring;
+    syncOptionsSummary();
   };
   freqSelect.addEventListener('change', syncFrequencyFields);
+  dateInput.addEventListener('input', syncOptionsSummary);
+  syncFrequencyFields();
 
   let appliedTemplatePayload = null;
-  if (!existing) {
-    const templateSelect = form.querySelector(`#${formId}-template`);
-    const templates = MovementTemplateRepository.list({ type });
-    if (templates.length) {
-      templateSelect.innerHTML += templates.map((template) => `<option value="${template.id}">${escapeHtml(template.name)}</option>`).join('');
-      templateSelect.addEventListener('change', () => {
-        const template = MovementTemplateRepository.getById(templateSelect.value);
-        appliedTemplatePayload = template ? templateToMovementPayload(template, {
-          currentAmount: form.querySelector(`#${formId}-amount`).value,
-        }) : null;
-        if (!appliedTemplatePayload) return;
-        form.querySelector(`#${formId}-description`).value = appliedTemplatePayload.description || '';
-        form.querySelector(`#${formId}-amount`).value = appliedTemplatePayload.amount ?? '';
-        form.querySelector(`#${formId}-date`).value = appliedTemplatePayload.date;
-        categorySelect.value = isIncome ? appliedTemplatePayload.incomeTypeId : appliedTemplatePayload.categoryId;
-        freqSelect.value = appliedTemplatePayload.frequency || 'once';
-        form.querySelector(`#${formId}-interval`).value = appliedTemplatePayload.intervalDays || 30;
-        syncFrequencyFields();
-        form.dispatchEvent(new Event('categorysync'));
-        if (appliedTemplatePayload.frequency && appliedTemplatePayload.frequency !== 'once') {
-          const more = form.querySelector('[data-more-options]');
-          if (more) more.open = true;
-        }
-      });
-    } else {
-      form.querySelector('[data-template-picker]')?.classList.add('hidden');
-    }
-  }
+  const templateSelect = form.querySelector(`#${formId}-template`);
+  templateSelect?.addEventListener('change', () => {
+    const template = MovementTemplateRepository.getById(templateSelect.value);
+    appliedTemplatePayload = template ? templateToMovementPayload(template, { currentAmount: amountInput.value }) : null;
+    if (!appliedTemplatePayload) return;
+    form.querySelector(`#${formId}-description`).value = appliedTemplatePayload.description || '';
+    amountInput.value = appliedTemplatePayload.amount ?? '';
+    dateInput.value = appliedTemplatePayload.date;
+    categorySelect.value = isIncome ? appliedTemplatePayload.incomeTypeId : appliedTemplatePayload.categoryId;
+    freqSelect.value = appliedTemplatePayload.frequency || 'once';
+    intervalInput.value = appliedTemplatePayload.intervalDays || 30;
+    syncFrequencyFields();
+    form.dispatchEvent(new Event('categorysync'));
+    if (moreOptions && freqSelect.value !== 'once') moreOptions.open = true;
+  });
 
   const footer = document.createElement('div');
+  footer.className = 'movement-form__actions';
   const cancelBtn = document.createElement('button');
   cancelBtn.type = 'button';
   cancelBtn.className = 'btn btn--ghost';
@@ -211,7 +222,7 @@ export function openMovementForm({ type, existing, defaultDate, onSaved, quick }
       content: form,
       footer,
     });
-    if (isQuick) form.querySelector(`#${formId}-amount`)?.focus();
+    if (isQuick) amountInput.focus();
     return opened;
   };
   let modal = openFormModal();
@@ -245,16 +256,17 @@ export function openMovementForm({ type, existing, defaultDate, onSaved, quick }
 
     const { valid, errors } = validate([
       { valid: isRequired(payload.description), message: 'El concepto es obligatorio.' },
-      { valid: isPositiveNumber(payload.amount), message: 'La cantidad debe ser mayor a 0.' },
+      { valid: isPositiveNumber(payload.amount), message: 'El monto debe ser mayor a 0.' },
       { valid: isValidDate(payload.date), message: 'La fecha no es válida.' },
       { valid: isRequired(categoryId), message: `Selecciona ${isIncome ? 'un tipo' : 'una categoría'}.` },
-      { valid: !payload.endDate || (isValidDate(payload.endDate) && payload.endDate >= payload.date), message: 'La fecha de término debe ser igual o posterior a la fecha.' },
+      { valid: !payload.endDate || (isValidDate(payload.endDate) && payload.endDate >= payload.date), message: 'La fecha de término debe ser igual o posterior a la fecha del movimiento.' },
     ]);
 
     const errorEl = form.querySelector('.form-error');
     if (!valid) {
       errorEl.textContent = errors.join(' ');
       errorEl.classList.remove('hidden');
+      if (moreOptions && (!isValidDate(payload.date) || payload.endDate)) moreOptions.open = true;
       return;
     }
     errorEl.classList.add('hidden');

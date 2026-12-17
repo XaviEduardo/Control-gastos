@@ -45,7 +45,7 @@ export function renderGroceryListModule(container) {
   root.className = 'module-view shop';
   container.appendChild(root);
 
-  const handlers = { onToggle: togglePurchased, onOpen: (item) => openSheet(item.id) };
+  const handlers = { onToggle: togglePurchased, onOpen: (item, field) => openSheet(item.id, field) };
 
   function persistSelection() {
     State.setSettings({ selectedGroceryListId: selectedListId });
@@ -98,7 +98,7 @@ export function renderGroceryListModule(container) {
     layout.className = 'shop-layout';
     const main = document.createElement('div');
     main.className = 'shop-main';
-    main.append(renderHead(list, lists), renderBranch(list), renderItems(list));
+    main.append(renderHead(list, lists), renderBranch(list), renderToolbar(), renderItems(list));
     layout.append(main, renderBar(list));
     root.appendChild(layout);
     refreshEmptyHint();
@@ -127,7 +127,7 @@ export function renderGroceryListModule(container) {
     titleWrap.className = 'shop-head__title-wrap';
     const meta = [list.startDate ? formatDateShort(list.startDate) : '', list.status === 'closed' ? 'Terminada' : ''].filter(Boolean).join(' · ');
     if (lists.length > 1) {
-      titleWrap.innerHTML = `<select class="shop-head__select" aria-label="Lista de mandado">${lists.map((l) => `<option value="${l.id}"${l.id === list.id ? ' selected' : ''}>${escapeHtml(l.name)}${l.status === 'closed' ? ' (terminada)' : ''}</option>`).join('')}</select>`;
+      titleWrap.innerHTML = `<select class="shop-head__select" aria-label="Lista de mandado">${lists.map((l) => `<option value="${escapeHtml(l.id)}"${l.id === list.id ? ' selected' : ''}>${escapeHtml(l.name)}${l.status === 'closed' ? ' (terminada)' : ''}</option>`).join('')}</select>`;
       titleWrap.querySelector('select').addEventListener('change', (event) => {
         selectedListId = event.target.value || null;
         persistSelection();
@@ -144,14 +144,26 @@ export function renderGroceryListModule(container) {
     addBtn.className = 'btn btn--secondary';
     addBtn.href = '#/mandado/armar';
     addBtn.innerHTML = '+ Agregar<span class="shop-head__add-long"> productos</span>';
-    actions.append(addBtn, renderListMenu(list));
+    if (list.status === 'open') actions.appendChild(addBtn);
+    actions.appendChild(renderListMenu(list));
     top.append(titleWrap, actions);
+    head.appendChild(top);
+    return head;
+  }
+
+  // ---------- Barra sticky compacta: progreso + filtros (lo único fijo al hacer scroll) ----------
+  function renderToolbar() {
+    const head = document.createElement('div');
+    head.className = 'shop-toolbar';
 
     const progress = document.createElement('div');
     progress.className = 'shop-progress';
     progress.innerHTML = `
-      <div class="progress-bar"><div class="progress-bar__fill" data-progress-fill style="width:0%"></div></div>
-      <div class="shop-progress__text" data-progress-text aria-live="polite"></div>
+      <div class="shop-progress__row">
+        <div class="shop-progress__text" data-progress-text aria-live="polite"></div>
+        <span class="shop-progress__pct" data-progress-pct aria-hidden="true"></span>
+      </div>
+      <div class="progress-bar shop-progress__bar"><div class="progress-bar__fill" data-progress-fill style="width:0%"></div></div>
     `;
 
     const chips = document.createElement('div');
@@ -181,7 +193,7 @@ export function renderGroceryListModule(container) {
       chips.appendChild(chip);
     });
 
-    head.append(top, progress, chips);
+    head.append(progress, chips);
     return head;
   }
 
@@ -201,7 +213,7 @@ export function renderGroceryListModule(container) {
           render();
         },
       },
-      { label: 'Agregar manual', onClick: () => openGroceryItemForm({ list, onSaved: render }) },
+      ...(open ? [{ label: 'Agregar manualmente', onClick: () => openGroceryItemForm({ list, onSaved: render }) }] : []),
       {
         label: view.groupMode === 'branch' ? 'Agrupar por categoría' : 'Agrupar por sucursal',
         onClick: () => { view.groupMode = view.groupMode === 'branch' ? 'category' : 'branch'; render(); },
@@ -263,8 +275,8 @@ export function renderGroceryListModule(container) {
       const empty = renderEmptyState({
         iconMarkup: 'box',
         title: 'Tu lista está vacía',
-        message: 'Marca en el catálogo lo que necesitas comprar.',
-        actionLabel: 'Agregar productos',
+        message: list.status === 'open' ? 'Marca en el catálogo lo que necesitas comprar.' : 'Reabre la lista para agregar productos.',
+        actionLabel: list.status === 'open' ? 'Agregar productos' : undefined,
         onAction: () => navigateTo('/mandado/armar'),
       });
       wrap.appendChild(empty);
@@ -318,6 +330,8 @@ export function renderGroceryListModule(container) {
     let row = null;
     if (item) {
       row = renderItemRow(item, list, handlers);
+      // Feedback inmediato (animación corta; se anula con prefers-reduced-motion).
+      if (old && Boolean(item.purchased) !== old.classList.contains('shop-row--purchased')) row.classList.add('shop-row--just-changed');
       if (item.purchased) {
         const rows = purchasedSection.querySelector('.shop-group__rows');
         if (old && old.parentElement === rows) old.replaceWith(row);
@@ -369,10 +383,10 @@ export function renderGroceryListModule(container) {
     placeRow(item.id);
   }
 
-  function openSheet(itemId) {
+  function openSheet(itemId, field) {
     const list = currentList();
     if (!list) return;
-    openShoppingItemSheet({ itemId, list, onChange: placeRow, onRemove: removeItem });
+    openShoppingItemSheet({ itemId, list, field, onChange: placeRow, onRemove: removeItem });
   }
 
   function removeItem(itemId) {
@@ -401,12 +415,19 @@ export function renderGroceryListModule(container) {
     const list = currentList();
     if (!list) return;
     const p = shoppingProgress(list);
+    const pct = p.total ? Math.round((p.purchased / p.total) * 100) : 0;
     const fill = root.querySelector('[data-progress-fill]');
-    if (fill) fill.style.width = `${p.total ? Math.round((p.purchased / p.total) * 100) : 0}%`;
+    if (fill) fill.style.width = `${pct}%`;
+    const pctEl = root.querySelector('[data-progress-pct]');
+    if (pctEl) pctEl.textContent = `${pct}%`;
+    root.classList.toggle('shop--complete', p.total > 0 && p.pending === 0);
     const text = root.querySelector('[data-progress-text]');
     if (text) text.textContent = `${p.purchased}/${p.total} · ${formatMoney(p.realTotal)} de ${formatMoney(p.estimatedTotal)} est.`;
     const real = root.querySelector('[data-bar-real]');
-    if (real) real.textContent = formatMoney(p.realTotal);
+    if (real) {
+      real.textContent = formatMoney(p.realTotal);
+      real.classList.toggle('shop-bar__amount--over', p.budget !== null && p.realTotal > p.budget);
+    }
     const sub = root.querySelector('[data-bar-sub]');
     if (sub) {
       const parts = [`${p.pending} pendiente${p.pending === 1 ? '' : 's'}`, `Est. ${formatMoney(p.estimatedTotal)}`];

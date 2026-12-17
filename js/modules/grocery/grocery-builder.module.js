@@ -9,7 +9,7 @@ import { createCategoryRepository } from '../shared/category-repository.js';
 import { frequentProductIds } from '../../services/groceryService.js';
 import {
   catalogEntries, catalogEntry, hasCatalog, ensureOpenList, setListItemQuantity, repeatLastList,
-  shoppingProgress, quantityStep, createProductWithVariant,
+  shoppingProgress, quantityStep, createProductWithVariant, normalizeSearch,
 } from '../../services/groceryListBuilderService.js';
 import { renderEmptyState } from '../../components/empty-state.js';
 import { openModal } from '../../components/modal.js';
@@ -51,18 +51,24 @@ export function renderGroceryBuilderModule(container) {
     root.innerHTML = '';
     if (!hasCatalog()) {
       root.appendChild(renderTitleOnly());
-      root.appendChild(renderEmptyState({
+      const empty = renderEmptyState({
         iconMarkup: 'cart',
-        title: 'Tu catálogo está vacío',
-        message: 'Agrega o importa los productos que sueles comprar; después solo los marcas aquí.',
-        actionLabel: 'Ir al catálogo',
-        onAction: () => navigateTo('/mandado/productos'),
-      }));
+        title: '¿Qué necesitas comprar?',
+        message: 'Agrega tu primer producto. También quedará en el catálogo para tu próximo mandado.',
+        actionLabel: 'Agregar el primer producto',
+        onAction: () => openQuickAdd(''),
+      });
+      const catalog = document.createElement('a');
+      catalog.className = 'btn btn--ghost mt-md';
+      catalog.href = '#/mandado/productos';
+      catalog.textContent = 'Importar productos';
+      empty.appendChild(catalog);
+      root.appendChild(empty);
       return;
     }
     const body = document.createElement('div');
     body.className = 'builder-body';
-    root.append(renderHead(), body, renderBar());
+    root.append(renderHead(), renderToolbar(), body, renderBar());
     refreshListName();
     refreshBody();
     refreshBar();
@@ -86,6 +92,12 @@ export function renderGroceryBuilderModule(container) {
     name.className = 'builder-head__list';
     name.dataset.listName = '1';
     top.appendChild(name);
+    const add = document.createElement('button');
+    add.type = 'button';
+    add.className = 'btn btn--secondary';
+    add.textContent = '+ Nuevo producto';
+    add.addEventListener('click', () => openQuickAdd(view.search.trim()));
+    top.appendChild(add);
 
     const hasClosed = GroceryListRepository.list().some((l) => l.status === 'closed');
     if (hasClosed) {
@@ -97,10 +109,19 @@ export function renderGroceryBuilderModule(container) {
       top.appendChild(repeatBtn);
     }
 
+    head.appendChild(top);
+    return head;
+  }
+
+  // ---------- Barra sticky compacta: búsqueda + chips (lo único fijo al hacer scroll) ----------
+  function renderToolbar() {
+    const head = document.createElement('div');
+    head.className = 'builder-toolbar';
+
     const search = document.createElement('input');
     search.type = 'search';
     search.className = 'builder-search';
-    search.placeholder = 'Buscar en tu catálogo...';
+    search.placeholder = 'Buscar o agregar producto…';
     search.setAttribute('aria-label', 'Buscar producto');
     search.autocomplete = 'off';
     search.value = view.search;
@@ -131,7 +152,7 @@ export function renderGroceryBuilderModule(container) {
       chips.appendChild(chip);
     });
 
-    head.append(top, search, chips);
+    head.append(search, chips);
     return head;
   }
 
@@ -155,6 +176,21 @@ export function renderGroceryBuilderModule(container) {
       return;
     }
     groups.forEach((group) => body.appendChild(renderGroup(group)));
+    const term = view.search.trim();
+    if (term && !groups.some((g) => g.entries.some((e) => normalizeSearch(e.name) === normalizeSearch(term)))) {
+      body.appendChild(renderQuickAddRow(term));
+    }
+  }
+
+  // Alta rápida desde la búsqueda aunque haya coincidencias parciales ("leche" → "Leche de almendra").
+  function renderQuickAddRow(term) {
+    const add = document.createElement('button');
+    add.type = 'button';
+    add.className = 'builder-quick-add';
+    add.dataset.quickAdd = '1';
+    add.innerHTML = `<span class="builder-quick-add__icon" aria-hidden="true">+</span><span>Agregar <strong>“${escapeHtml(term)}”</strong> como producto nuevo</span>`;
+    add.addEventListener('click', () => openQuickAdd(term));
+    return add;
   }
 
   function renderNoResults() {
@@ -164,7 +200,19 @@ export function renderGroceryBuilderModule(container) {
       title: 'Sin resultados',
       message: term ? 'Ese producto no está en tu catálogo.' : 'No hay productos en este filtro.',
     });
-    if (term) {
+    if (view.categoryId !== 'all') {
+      const reset = document.createElement('button');
+      reset.type = 'button';
+      reset.className = 'btn btn--secondary mt-md';
+      reset.textContent = 'Buscar en todo el catálogo';
+      reset.addEventListener('click', () => {
+        view.categoryId = 'all';
+        render();
+        root.querySelector('.builder-search')?.focus();
+      });
+      wrap.querySelector('.empty-state__message').textContent = 'No hay coincidencias en esta categoría.';
+      wrap.appendChild(reset);
+    } else if (term) {
       const add = document.createElement('button');
       add.type = 'button';
       add.className = 'btn btn--primary mt-md';
@@ -290,6 +338,7 @@ export function renderGroceryBuilderModule(container) {
     const go = bar.querySelector('[data-go]');
     go.addEventListener('click', (event) => {
       if (go.getAttribute('aria-disabled') === 'true') event.preventDefault();
+      else if (State.getSettings().selectedGroceryListId !== listId) State.setSettings({ selectedGroceryListId: listId });
     });
     return bar;
   }
@@ -299,7 +348,9 @@ export function renderGroceryBuilderModule(container) {
     const go = root.querySelector('[data-go]');
     if (!summary || !go) return;
     const p = shoppingProgress(currentList());
-    summary.innerHTML = `<strong>${p.total} producto${p.total === 1 ? '' : 's'}</strong> · Est. ${escapeHtml(formatMoney(p.estimatedTotal))}`;
+    summary.innerHTML = p.total
+      ? `<strong>${p.total} producto${p.total === 1 ? '' : 's'}</strong> · Est. ${escapeHtml(formatMoney(p.estimatedTotal))}`
+      : '<span class="builder-bar__hint">Marca lo que necesitas</span>';
     const empty = p.total === 0;
     go.setAttribute('aria-disabled', String(empty));
     go.classList.toggle('btn--disabled', empty);
@@ -328,16 +379,22 @@ export function renderGroceryBuilderModule(container) {
       <div class="form-row">
         <div>
           <label for="${formId}-category">Categoría *</label>
-          <select id="${formId}-category" name="categoryId">${categories.map((c) => `<option value="${c.id}"${c.id === preselect ? ' selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}</select>
+          <select id="${formId}-category" name="categoryId">${categories.map((c) => `<option value="${escapeHtml(c.id)}"${c.id === preselect ? ' selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}</select>
         </div>
         <div>
           <label for="${formId}-unit">Unidad de compra</label>
           <select id="${formId}-unit" name="unit">${UNIT_OPTIONS.map((u) => `<option value="${u.value}"${u.value === 'pza' ? ' selected' : ''}>${u.label}</option>`).join('')}</select>
         </div>
       </div>
-      <div>
-        <label for="${formId}-price">Precio habitual (opcional)</label>
-        <input type="number" inputmode="decimal" id="${formId}-price" name="defaultPrice" min="0" step="0.01">
+      <div class="form-row">
+        <div>
+          <label for="${formId}-qty">Cantidad para esta lista</label>
+          <input type="number" inputmode="decimal" id="${formId}-qty" name="quantity" min="0.01" step="0.01" value="1" required>
+        </div>
+        <div>
+          <label for="${formId}-price">Precio habitual por unidad (opcional)</label>
+          <input type="number" inputmode="decimal" id="${formId}-price" name="defaultPrice" min="0" step="0.01">
+        </div>
       </div>
       <p class="form-error hidden" role="alert"></p>
     `;
@@ -350,9 +407,10 @@ export function renderGroceryBuilderModule(container) {
     save.type = 'submit';
     save.className = 'btn btn--primary';
     save.setAttribute('form', formId);
-    save.textContent = 'Agregar y marcar';
+    save.textContent = 'Agregar a mi lista';
     footer.append(cancel, save);
-    const modal = openModal({ title: 'Agregar al catálogo', content: form, footer });
+    const modal = openModal({ title: 'Nuevo producto', content: form, footer });
+    form.querySelector(name ? '[name="quantity"]' : '[name="name"]').focus();
     cancel.addEventListener('click', () => modal.close());
 
     form.addEventListener('submit', (event) => {
@@ -360,8 +418,10 @@ export function renderGroceryBuilderModule(container) {
       const data = new FormData(form);
       const errorEl = form.querySelector('.form-error');
       const priceRaw = data.get('defaultPrice');
+      const quantity = Number(data.get('quantity'));
       let created;
       try {
+        if (!Number.isFinite(quantity) || quantity <= 0) throw new Error('Escribe una cantidad mayor a cero.');
         if (priceRaw !== '' && !(Number(priceRaw) >= 0)) throw new Error('El precio no es válido.');
         created = createProductWithVariant({
           name: String(data.get('name') || '').trim(),
@@ -375,14 +435,13 @@ export function renderGroceryBuilderModule(container) {
         return;
       }
       const list = requireList();
-      setListItemQuantity(list.id, created.variant.id, 1);
+      setListItemQuantity(list.id, created.variant.id, quantity);
       modal.close();
       showToast(`"${created.product.name}" agregado al catálogo y a tu lista`);
       view.search = '';
-      const search = root.querySelector('.builder-search');
-      if (search) search.value = '';
-      refreshBody();
-      refreshBar();
+      view.categoryId = 'all';
+      render();
+      root.querySelector('.builder-search')?.focus();
     });
   }
 

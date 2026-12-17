@@ -294,20 +294,6 @@
   text-underline-offset: 3px;
 }
 .auth__card a:hover { text-decoration-thickness: 2px; }
-.auth__note {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  width: fit-content;
-  margin: var(--space-sm) auto 0;
-  padding: 6px 12px;
-  border-radius: var(--radius-pill);
-  background: var(--color-surface-secondary);
-  font-size: var(--font-size-xs);
-  color: var(--color-text-secondary);
-}
-
 .auth-error {
   margin: 0;
   padding: var(--space-sm) var(--space-md);

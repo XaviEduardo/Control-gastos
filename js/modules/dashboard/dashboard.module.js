@@ -2,7 +2,6 @@
 import State from '../../core/state.js';
 import { renderStatCard } from '../../components/stat-card.js';
 import { renderMonthYearNav } from '../../components/month-year-nav.js';
-import { renderEmptyState } from '../../components/empty-state.js';
 import { iconMarkup } from '../../components/icons.js';
 import { renderProgressCard } from '../../components/progress-card.js';
 import { formatMoney, kpiDelta } from '../../core/currency.js';
@@ -16,25 +15,44 @@ import { ensureOpenList, shoppingProgress } from '../../services/groceryListBuil
 import { upcomingUnpaidExpenses, DEFAULT_REMINDERS_DAYS_AHEAD } from '../../services/remindersService.js';
 import { getOccurrencesInRange, frequencyLabel } from '../../services/recurrenceService.js';
 import BudgetRepository from '../budget/budget.repository.js';
+import { openMovementForm } from '../shared/movement-form.js';
 import { renderTrendChart, renderCategoryChart, renderWeeklyChart, renderIncomeChart } from '../reports/reports-charts.js';
 
 const UPCOMING_WINDOW_DAYS = 14;
 const UPCOMING_LIMIT = 5;
 
-function renderBalance(period) {
+function renderBalance(period, hasMovements, onSaved) {
   const prev = previousPeriod(period);
-  const card = renderStatCard('Saldo del mes', formatMoney(balance(period)), {
-    hero: true, icon: 'wallet', delta: kpiDelta(balance(period), balance(prev), { label: 'vs mes anterior' }),
+  const net = balance(period);
+  const income = totalIncome(period);
+  const expenses = totalExpenses(period);
+  const card = renderStatCard('Saldo del mes', formatMoney(net), {
+    hero: true, icon: 'wallet', delta: hasMovements ? kpiDelta(net, balance(prev), { label: 'vs mes anterior' }) : null,
   });
   card.classList.add('overview-balance');
+  if (!hasMovements) {
+    const start = document.createElement('div');
+    start.className = 'overview-start';
+    start.innerHTML = '<p>Registra tu primer movimiento para ver tus gráficas.</p>';
+    for (const type of ['income', 'expense']) {
+      const button = document.createElement('button');
+      button.className = 'btn';
+      button.type = 'button';
+      button.textContent = type === 'income' ? '+ Ingreso' : '+ Gasto';
+      button.addEventListener('click', () => openMovementForm({ type, quick: true, onSaved }));
+      start.appendChild(button);
+    }
+    card.appendChild(start);
+    return card;
+  }
   const breakdown = document.createElement('div');
   breakdown.className = 'overview-balance__amounts';
   breakdown.append(
-    renderStatCard('Ingresos', formatMoney(totalIncome(period)), {
-      icon: 'trending-up', delta: kpiDelta(totalIncome(period), totalIncome(prev), { label: 'vs mes anterior' }),
+    renderStatCard('Ingresos', formatMoney(income), {
+      icon: 'trending-up', delta: kpiDelta(income, totalIncome(prev), { label: 'vs mes anterior' }),
     }),
-    renderStatCard('Gastos', formatMoney(totalExpenses(period)), {
-      icon: 'trending-down', delta: kpiDelta(totalExpenses(period), totalExpenses(prev), { invert: true, label: 'vs mes anterior' }),
+    renderStatCard('Gastos', formatMoney(expenses), {
+      icon: 'trending-down', delta: kpiDelta(expenses, totalExpenses(prev), { invert: true, label: 'vs mes anterior' }),
     }),
   );
   card.appendChild(breakdown);
@@ -114,7 +132,7 @@ function renderPayments() {
     card.appendChild(list);
     if (rows.length > 3) {
       const more = document.createElement('details');
-      more.innerHTML = `<summary>Otros ${rows.length - 3} pagos</summary><ul></ul>`;
+      more.innerHTML = `<summary>${rows.length === 4 ? 'Otro pago' : `Otros ${rows.length - 3} pagos`}</summary><ul></ul>`;
       more.querySelector('ul').append(...rows.slice(3).map(paymentRow));
       card.appendChild(more);
     }
@@ -172,7 +190,7 @@ function renderBudgets(period) {
       ? renderProgressCard('Mandado del mes', budgetProgress(grocery, period), { icon: 'cart', amountFirst: true })
       : renderStatCard('Mandado del mes', formatMoney(mandado), { icon: 'cart' }));
   } else if (grocery) {
-    budgets.innerHTML += '<a class="card overview-link" href="#/configuracion">Elige la categoría de mandado para ver tu avance</a>';
+    budgets.insertAdjacentHTML('beforeend', '<a class="card overview-link" href="#/configuracion">Elige la categoría de mandado para ver tu avance</a>');
   }
   return budgets;
 }
@@ -196,6 +214,7 @@ export function renderDashboardModule(container) {
     destroyCharts();
     root.replaceChildren();
     const period = { type: 'month', date: new Date(year, month, 1) };
+    const hasMovements = State.getCollection('incomes').length > 0 || State.getCollection('expenses').length > 0;
     const header = document.createElement('div');
     header.className = 'overview-header';
     header.innerHTML = '<h2 class="section-title">Resumen mensual</h2>';
@@ -212,22 +231,15 @@ export function renderDashboardModule(container) {
     const current = document.createElement('div');
     current.className = 'overview-stack';
     current.append(renderWeek(), renderShopping());
-    main.append(renderBalance(period), current);
+    main.append(renderBalance(period, hasMovements, render), current);
     const upcoming = document.createElement('div');
     upcoming.className = 'overview-pair';
-    upcoming.appendChild(renderPayments());
+    if (hasMovements) upcoming.appendChild(renderPayments());
     const budgets = renderBudgets(period);
     if (budgets.childElementCount) upcoming.appendChild(budgets);
-    root.append(header, main, upcoming);
-
-    if (!State.getCollection('incomes').length && !State.getCollection('expenses').length) {
-      root.appendChild(renderEmptyState({
-        iconMarkup: 'wallet', title: 'Registra tu primer movimiento',
-        message: 'Tus gráficas aparecerán aquí cuando agregues un ingreso o un gasto.',
-        action: { label: 'Ir a Movimientos', href: '#/movimientos' },
-      }));
-      return;
-    }
+    root.append(header, main);
+    if (upcoming.childElementCount) root.appendChild(upcoming);
+    if (!hasMovements) return;
     const heading = document.createElement('div');
     heading.className = 'overview-row';
     heading.innerHTML = `<h2 class="section-title">${MONTH_NAMES[month]} ${escapeHtml(year)}</h2>

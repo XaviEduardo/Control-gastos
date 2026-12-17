@@ -51,4 +51,45 @@ function runSwRegister(initialController) {
   eq('actualización recarga una sola vez', update.reloads(), 1);
 }
 
+// ---- app-refresh.js: recarga tras Restablecer datos / Importar trae la versión más reciente ----
+{
+  globalThis.setTimeout = (fn) => 0; globalThis.clearTimeout = () => {};
+  const { refreshAppShell } = await import('./js/core/app-refresh.js');
+  globalThis.navigator = {};
+  eq('sin SW: unsupported', await refreshAppShell(), 'unsupported');
+  const posted = [];
+  const waiting = { postMessage: (m) => posted.push(['waiting', m]) };
+  let updates = 0;
+  globalThis.navigator = { serviceWorker: { getRegistration: async () => ({ update: async () => { updates += 1; }, waiting, installing: null, active: null }) } };
+  eq('SW en espera: se activa', await refreshAppShell(), 'activated');
+  eq('update() llamado', updates, 1);
+  eq('SKIP_WAITING enviado', posted, [['waiting', { type: 'SKIP_WAITING' }]]);
+  // Sin versión nueva: el SW activo vuelve a descargar el app shell.
+  globalThis.MessageChannel = class { constructor() { this.port1 = {}; this.port2 = { postMessage: (d) => this.port1.onmessage({ data: d }) }; } };
+  const active = { postMessage: (m, ports) => { posted.push(['active', m]); ports[0].postMessage({ ok: true }); } };
+  globalThis.navigator = { serviceWorker: { getRegistration: async () => ({ update: async () => {}, waiting: null, installing: null, active }) } };
+  eq('sin versión nueva: refresca caché', await refreshAppShell(), 'refreshed');
+  eq('REFRESH_SHELL enviado', posted.at(-1), ['active', { type: 'REFRESH_SHELL' }]);
+  globalThis.navigator = { serviceWorker: { getRegistration: async () => { throw new Error('x'); } } };
+  eq('error no lanza', await refreshAppShell(), 'none');
+}
+
+// ---- sw.js: mensaje REFRESH_SHELL vuelve a cachear el app shell y responde ----
+{
+  const handlers = {};
+  const cached = [];
+  let opened = null;
+  globalThis.self = { addEventListener: (t, f) => { handlers[t] = f; }, skipWaiting() {}, location: { origin: 'x' }, clients: { claim() {} } };
+  globalThis.caches = { open: async (name) => { opened = name; return { addAll: async (reqs) => { cached.push(...reqs); } }; } };
+  globalThis.Request = class { constructor(url, init) { this.url = url; this.cache = init?.cache; } };
+  new Function(read('./sw.js'))();
+  let reply = null; let waited = null;
+  handlers.message({ data: { type: 'REFRESH_SHELL' }, ports: [{ postMessage: (d) => { reply = d; } }], waitUntil: (p) => { waited = p; } });
+  await waited;
+  eq('REFRESH_SHELL responde ok', reply, { ok: true });
+  eq('cachea con la versión actual', /^control-gastos-shell-v\d+$/.test(opened), true);
+  eq('cachea el app shell sin caché HTTP', [cached.length > 50, cached.every((r) => r.cache === 'reload')], [true, true]);
+  eq('incluye app-refresh.js', cached.some((r) => r.url === './js/core/app-refresh.js'), true);
+}
+
 print(`RESULT pass=${pass} fail=${fail}`);

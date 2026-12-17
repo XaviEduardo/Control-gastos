@@ -1,10 +1,15 @@
-// Vista "Movimientos": combina Ingresos y Gastos en una sola pantalla con filtro
-// Todos/Ingresos/Gastos (V2-8 — simplificación de navegación). No crea ninguna colección
-// propia ni duplica lógica: lee/escribe a través de los MISMOS repositorios que usan las
-// pantallas de Ingresos/Gastos. Esas pantallas siguen existiendo (ya no en el sidebar
-// directo) para gestión avanzada — dueDay, método de pago, categorías — accesibles desde
-// los enlaces al final de esta vista (principio "máximo ~2 interacciones" de V2-8).
+// Vista "Movimientos": ingresos y gastos del periodo en una sola lista (V2-8), pensada para el
+// uso diario en móvil y laptop. Arriba: alta rápida, periodo (Semana/Mes/Año con ‹ ›) y resumen
+// (ingresos, gastos, balance). Filtros con chips (tipo), categoría y búsqueda en vivo. La lista
+// se agrupa por día con subtotal; cada fila tiene un menú ⋮ con texto (editar, duplicar,
+// marcar pagado/pendiente, eliminar con deshacer).
+//
+// Sin cálculos aquí: ocurrencias, filtros, subtotales y resumen salen de
+// services/movementsViewService.js (que reutiliza recurrenceService y financeService). Lee y
+// escribe a través de los MISMOS repositorios que Ingresos/Gastos; esas pantallas siguen
+// existiendo para la gestión avanzada (enlaces al final).
 
+import { on } from '../../core/events.js';
 import { renderEmptyState } from '../../components/empty-state.js';
 import { createActionMenu, ensureActionMenuOutsideClick } from '../../components/action-menu.js';
 import { confirmDialog } from '../../components/confirm-dialog.js';
@@ -14,188 +19,448 @@ import { openMovementForm } from '../shared/movement-form.js';
 import { createCategoryRepository } from '../shared/category-repository.js';
 import IncomeRepository from '../income/income.repository.js';
 import ExpenseRepository from '../expenses/expense.repository.js';
+import ExpensePaymentRepository from '../expenses/expense-payment.repository.js';
 import { formatMoney } from '../../core/currency.js';
-import { formatDateShort, parseFlexibleDate } from '../../core/dates.js';
+import { toISODate, formatDateShort } from '../../core/dates.js';
 import { frequencyLabel } from '../../services/recurrenceService.js';
+import {
+  PERIOD_TYPES, listMovements, shiftPeriod, periodLabel, isCurrentPeriod,
+} from '../../services/movementsViewService.js';
 import { escapeHtml } from '../../core/validators.js';
 
 const incomeTypeRepo = createCategoryRepository('incomeTypes');
 const expenseCategoryRepo = createCategoryRepository('expenseCategories');
 
-const FILTERS = [
+const KIND_FILTERS = [
   ['all', 'Todos'],
   ['income', 'Ingresos'],
   ['expense', 'Gastos'],
 ];
 
+// Filtros de la sesión: al volver a Movimientos se conservan (no son datos del usuario).
+let savedView = null;
+
+function freshView() {
+  return { kind: 'all', categoryId: 'all', search: '', period: { type: 'month', date: toISODate(new Date()) } };
+}
+
+function signedMoney(kind, amount) {
+  return `${kind === 'income' ? '+' : '−'}${formatMoney(amount)}`;
+}
+
+function netMoney(amount) {
+  if (amount > 0) return `+${formatMoney(amount)}`;
+  if (amount < 0) return `−${formatMoney(Math.abs(amount))}`;
+  return formatMoney(0);
+}
+
 export function renderMovementsModule(container) {
   ensureActionMenuOutsideClick();
-  const view = { filter: 'all' };
+  const view = savedView || freshView();
+  savedView = view;
 
   const root = document.createElement('div');
-  root.className = 'module-view';
+  root.className = 'module-view movements';
   container.appendChild(root);
 
-  function combinedMovements() {
-    const incomes = IncomeRepository.list().map((row) => ({ kind: 'income', row }));
-    const expenses = ExpenseRepository.list().map((row) => ({ kind: 'expense', row }));
-    const items = view.filter === 'all' ? incomes.concat(expenses)
-      : view.filter === 'income' ? incomes : expenses;
-    return items.sort((a, b) => parseFlexibleDate(b.row.date) - parseFlexibleDate(a.row.date));
-  }
-
+  // ---------- Estructura (una vez); los resultados se repintan sin perder el foco ----------
   function render() {
     root.innerHTML = '';
-    root.append(renderHeader(), renderToolbar(), renderListSection());
+    const results = document.createElement('div');
+    results.className = 'movements-results';
+    results.dataset.results = '1';
+    root.append(renderHeader(), renderToolbar(), results, renderManageLinks());
+    refresh();
   }
 
   function renderHeader() {
     const wrap = document.createElement('div');
-    wrap.className = 'dashboard-header mb-md';
+    wrap.className = 'movements-header';
+    wrap.innerHTML = '<div><div class="dashboard-header__eyebrow">Finanzas</div><h2 class="dashboard-header__title">Movimientos</h2></div>';
+    const actions = document.createElement('div');
+    actions.className = 'movements-header__actions';
+    actions.append(createAddButton('income', 'Ingreso'), createAddButton('expense', 'Gasto'));
+    wrap.appendChild(actions);
+    return wrap;
+  }
+
+  function createAddButton(type, label) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = `btn ${type === 'expense' ? 'btn--primary' : 'btn--secondary'}`;
+    button.dataset.addMovement = type;
+    button.innerHTML = `${iconMarkup('plus', { size: 16 })}${label}`;
+    button.setAttribute('aria-label', `Agregar ${label.toLowerCase()}`);
+    button.addEventListener('click', () => openMovementForm({
+      type,
+      quick: true,
+      onSaved: () => {
+        refreshAfterAdd(type);
+        root.querySelector(`[data-add-movement="${type}"]`)?.focus({ preventScroll: true });
+      },
+    }));
+    return button;
+  }
+
+  // Tras dar de alta, si el filtro de tipo ocultaría lo nuevo, se cambia a ese tipo.
+  function refreshAfterAdd(type) {
+    if (view.kind !== 'all' && view.kind !== type) {
+      view.kind = type;
+      view.categoryId = 'all';
+      render();
+      return;
+    }
+    refresh();
+  }
+
+  // ---------- Periodo + filtros ----------
+  function renderToolbar() {
+    const bar = document.createElement('div');
+    bar.className = 'movements-toolbar card';
+
+    const periodRow = document.createElement('div');
+    periodRow.className = 'movements-period';
+
+    const types = document.createElement('div');
+    types.className = 'filter-switch movements-period__types';
+    types.setAttribute('role', 'group');
+    types.setAttribute('aria-label', 'Tipo de periodo');
+    PERIOD_TYPES.forEach(({ id, label }) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'filter-switch__button';
+      btn.dataset.periodType = id;
+      btn.setAttribute('aria-pressed', String(view.period.type === id));
+      btn.textContent = label;
+      btn.addEventListener('click', () => {
+        view.period = { type: id, date: view.period.date };
+        types.querySelectorAll('[data-period-type]').forEach((el) => el.setAttribute('aria-pressed', String(el === btn)));
+        refreshPeriodNav();
+        refresh();
+      });
+      types.appendChild(btn);
+    });
+
+    const nav = document.createElement('div');
+    nav.className = 'movements-period__nav';
+    nav.innerHTML = `
+      <button type="button" class="btn btn--icon btn--ghost" data-period-step="-1" aria-label="Periodo anterior">${iconMarkup('chevron-left', { size: 18 })}</button>
+      <span class="movements-period__label" data-period-label aria-live="polite"></span>
+      <button type="button" class="btn btn--icon btn--ghost" data-period-step="1" aria-label="Periodo siguiente">${iconMarkup('chevron-right', { size: 18 })}</button>
+      <button type="button" class="btn btn--ghost movements-period__today" data-period-today>Hoy</button>
+    `;
+    nav.querySelectorAll('[data-period-step]').forEach((btn) => btn.addEventListener('click', () => {
+      view.period = shiftPeriod(view.period, Number(btn.dataset.periodStep));
+      refreshPeriodNav();
+      refresh();
+    }));
+    nav.querySelector('[data-period-today]').addEventListener('click', () => {
+      view.period = { type: view.period.type, date: toISODate(new Date()) };
+      refreshPeriodNav();
+      refresh();
+    });
+    periodRow.append(types, nav);
+
+    const filters = document.createElement('div');
+    filters.className = 'movements-filters';
+
+    const kinds = document.createElement('div');
+    kinds.className = 'chip-row movements-filters__kinds';
+    kinds.setAttribute('role', 'group');
+    kinds.setAttribute('aria-label', 'Filtrar por tipo');
+    KIND_FILTERS.forEach(([value, label]) => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = `chip${view.kind === value ? ' chip--active' : ''}`;
+      chip.dataset.filter = value;
+      chip.setAttribute('aria-pressed', String(view.kind === value));
+      chip.textContent = label;
+      chip.addEventListener('click', () => {
+        view.kind = value;
+        kinds.querySelectorAll('[data-filter]').forEach((el) => {
+          const active = el === chip;
+          el.classList.toggle('chip--active', active);
+          el.setAttribute('aria-pressed', String(active));
+        });
+        fillCategorySelect(filters.querySelector('[data-category]'));
+        refresh();
+      });
+      kinds.appendChild(chip);
+    });
+
+    const search = document.createElement('input');
+    search.type = 'search';
+    search.className = 'movements-filters__search';
+    search.placeholder = 'Buscar descripción o nota…';
+    search.setAttribute('aria-label', 'Buscar movimientos');
+    search.autocomplete = 'off';
+    search.value = view.search;
+    search.dataset.search = '1';
+    search.addEventListener('input', () => { view.search = search.value; refresh(); });
+
+    const category = document.createElement('select');
+    category.className = 'movements-filters__category';
+    category.setAttribute('aria-label', 'Filtrar por categoría');
+    category.dataset.category = '1';
+    category.addEventListener('change', () => { view.categoryId = category.value || 'all'; refresh(); });
+    fillCategorySelect(category);
+
+    filters.append(kinds, search, category);
+    bar.append(periodRow, filters);
+    return bar;
+  }
+
+  // Opciones de categoría según el tipo elegido (ids, nunca nombres). Si la categoría elegida ya
+  // no aplica al tipo, se vuelve a "Todas".
+  function fillCategorySelect(select) {
+    if (!select) return;
+    const groups = [];
+    if (view.kind !== 'expense') groups.push(['Tipos de ingreso', incomeTypeRepo.list()]);
+    if (view.kind !== 'income') groups.push(['Categorías de gasto', expenseCategoryRepo.list()]);
+    const valid = groups.some(([, list]) => list.some((c) => c.id === view.categoryId));
+    if (!valid) view.categoryId = 'all';
+    const option = (c) => `<option value="${escapeHtml(c.id)}"${c.id === view.categoryId ? ' selected' : ''}>${escapeHtml(c.name)}${c.status === 'inactive' ? ' (inactiva)' : ''}</option>`;
+    select.innerHTML = `<option value="all">Todas las categorías</option>${groups
+      .filter(([, list]) => list.length)
+      .map(([label, list]) => (groups.length > 1
+        ? `<optgroup label="${escapeHtml(label)}">${list.map(option).join('')}</optgroup>`
+        : list.map(option).join('')))
+      .join('')}`;
+    select.value = view.categoryId;
+  }
+
+  function refreshPeriodNav() {
+    const label = root.querySelector('[data-period-label]');
+    if (label) label.textContent = periodLabel(view.period);
+    const today = root.querySelector('[data-period-today]');
+    if (today) today.hidden = isCurrentPeriod(view.period);
+  }
+
+  // ---------- Resultados: resumen + días ----------
+  function refresh() {
+    const results = root.querySelector('[data-results]');
+    if (!results) return;
+    refreshPeriodNav();
+    const data = listMovements({ period: view.period, kind: view.kind, categoryId: view.categoryId, search: view.search });
+    results.innerHTML = '';
+    results.appendChild(renderSummary(data.summary));
+    if (!data.days.length) {
+      results.appendChild(renderEmpty(data));
+      return;
+    }
+    const list = document.createElement('div');
+    list.className = 'movements-days';
+    data.days.forEach((day) => list.appendChild(renderDay(day)));
+    results.appendChild(list);
+  }
+
+  function renderSummary(summary) {
+    const wrap = document.createElement('div');
+    wrap.className = 'movements-summary';
+    wrap.setAttribute('aria-label', `Resumen de ${periodLabel(view.period)}`);
+    wrap.setAttribute('role', 'group');
+    const balanceClass = summary.balance < 0 ? ' movements-summary__value--negative' : '';
     wrap.innerHTML = `
-      <div class="dashboard-header__eyebrow">Finanzas</div>
-      <h2 class="dashboard-header__title">Movimientos</h2>
+      <div class="movements-summary__item">
+        <span class="movements-summary__label">${iconMarkup('arrow-down-right', { size: 14 })}Ingresos</span>
+        <strong class="movements-summary__value movements-summary__value--income">${escapeHtml(signedMoney('income', summary.income))}</strong>
+      </div>
+      <div class="movements-summary__item">
+        <span class="movements-summary__label">${iconMarkup('arrow-up-right', { size: 14 })}Gastos</span>
+        <strong class="movements-summary__value movements-summary__value--expense">${escapeHtml(signedMoney('expense', summary.expense))}</strong>
+      </div>
+      <div class="movements-summary__item movements-summary__item--balance">
+        <span class="movements-summary__label">Balance</span>
+        <strong class="movements-summary__value${balanceClass}">${escapeHtml(netMoney(summary.balance))}</strong>
+      </div>
+      <p class="movements-summary__meta">${summary.count} movimiento${summary.count === 1 ? '' : 's'}${summary.pendingCount ? ` · ${summary.pendingCount} gasto${summary.pendingCount === 1 ? '' : 's'} sin marcar como pagado${summary.pendingCount === 1 ? '' : 's'}` : ''}</p>
     `;
     return wrap;
   }
 
-  function renderToolbar() {
-    const toolbar = document.createElement('div');
-    toolbar.className = 'flex justify-between items-center gap-sm mb-md toolbar';
-    toolbar.style.flexWrap = 'wrap';
-
-    const filters = document.createElement('div');
-    filters.className = 'filter-switch';
-    filters.setAttribute('role', 'group');
-    filters.setAttribute('aria-label', 'Filtrar movimientos');
-    FILTERS.forEach(([value, label]) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'filter-switch__button';
-      btn.dataset.filter = value;
-      btn.setAttribute('aria-pressed', String(view.filter === value));
-      btn.textContent = label;
-      btn.addEventListener('click', () => {
-        view.filter = value;
-        render();
-        root.querySelector(`[data-filter="${value}"]`).focus({ preventScroll: true });
+  function renderEmpty(data) {
+    if (!data.hasAny) {
+      const empty = renderEmptyState({
+        iconMarkup: 'receipt',
+        title: 'Todavía no tienes movimientos',
+        message: 'Registra tu primer gasto o ingreso; tarda unos segundos.',
+        actionLabel: 'Registrar gasto',
+        onAction: () => root.querySelector('[data-add-movement="expense"]')?.click(),
       });
-      filters.appendChild(btn);
+      return empty;
+    }
+    if (data.filtered) {
+      const empty = renderEmptyState({
+        iconMarkup: 'receipt',
+        title: 'Sin resultados con estos filtros',
+        message: `No hay movimientos en ${periodLabel(view.period)} que coincidan.`,
+        actionLabel: 'Quitar filtros',
+        onAction: () => {
+          view.kind = 'all';
+          view.categoryId = 'all';
+          view.search = '';
+          render();
+          root.querySelector('[data-search]')?.focus();
+        },
+      });
+      return empty;
+    }
+    const current = isCurrentPeriod(view.period);
+    return renderEmptyState({
+      iconMarkup: 'calendar',
+      title: `Sin movimientos en ${periodLabel(view.period)}`,
+      message: current ? 'Lo que registres en este periodo aparecerá aquí.' : 'Cambia de periodo o vuelve al actual.',
+      actionLabel: current ? undefined : 'Ir al periodo actual',
+      onAction: () => {
+        view.period = { type: view.period.type, date: toISODate(new Date()) };
+        refresh();
+      },
     });
-
-    const actions = document.createElement('div');
-    actions.className = 'flex flex-wrap gap-sm';
-
-    const addIncomeBtn = document.createElement('button');
-    addIncomeBtn.type = 'button';
-    addIncomeBtn.className = 'btn btn--ghost';
-    addIncomeBtn.textContent = '+ Ingreso';
-    addIncomeBtn.addEventListener('click', () => openMovementForm({ type: 'income', onSaved: render }));
-
-    const addExpenseBtn = document.createElement('button');
-    addExpenseBtn.type = 'button';
-    addExpenseBtn.className = 'btn btn--primary';
-    addExpenseBtn.textContent = '+ Gasto';
-    addExpenseBtn.addEventListener('click', () => openMovementForm({ type: 'expense', onSaved: render }));
-
-    actions.append(addIncomeBtn, addExpenseBtn);
-    toolbar.append(filters, actions);
-    return toolbar;
   }
 
-  function renderListSection() {
-    const section = document.createElement('div');
-    section.appendChild(buildList());
+  function renderDay(day) {
+    const section = document.createElement('section');
+    section.className = 'movements-day';
+    section.dataset.day = day.date;
+    const headingId = `mv-day-${day.date}`;
+    section.setAttribute('aria-labelledby', headingId);
+    const netClass = day.net > 0 ? ' movements-day__net--income' : '';
+    section.innerHTML = `
+      <header class="movements-day__header">
+        <h3 class="movements-day__title" id="${headingId}">${escapeHtml(day.label)} <span class="movements-day__date">${escapeHtml(formatDateShort(day.date))}</span></h3>
+        <span class="movements-day__net${netClass}" title="Subtotal del día">${escapeHtml(netMoney(day.net))}</span>
+      </header>
+    `;
+    const list = document.createElement('ul');
+    list.className = 'movement-list movements-list';
+    list.setAttribute('role', 'list');
+    day.items.forEach((item) => list.appendChild(renderMovementRow(item)));
+    section.appendChild(list);
     return section;
   }
 
-  function buildList() {
-    const items = combinedMovements();
-    const hasAny = IncomeRepository.list().length > 0 || ExpenseRepository.list().length > 0;
-
-    const wrap = document.createElement('div');
-
-    if (!items.length) {
-      wrap.appendChild(renderEmptyState({
-        iconMarkup: 'receipt',
-        title: hasAny ? 'Sin resultados' : 'Todavía no tienes movimientos registrados',
-        message: hasAny ? 'Ajusta el filtro para ver otros movimientos.' : 'Agrega un ingreso o gasto con los botones de arriba.',
-      }));
-      wrap.appendChild(renderManageLinks());
-      return wrap;
-    }
-
-    const card = document.createElement('div');
-    card.className = 'card';
-    const list = document.createElement('div');
-    list.className = 'movement-list';
-    items.forEach(({ kind, row }) => list.appendChild(renderMovementRow(kind, row)));
-    card.appendChild(list);
-
-    wrap.append(card, renderManageLinks());
-    return wrap;
-  }
-
-  // Mismo lenguaje visual que Dashboard/Calendario/Ingresos/Gastos (icono + cuerpo + monto +
-  // menú ⋮, ver .movement-row* en css/components.css) — sin inventar ningún estilo nuevo.
-  function renderMovementRow(kind, row) {
+  function renderMovementRow(item) {
+    const { kind, row } = item;
     const isIncome = kind === 'income';
-    const categoryRepo = isIncome ? incomeTypeRepo : expenseCategoryRepo;
-    const categoryId = isIncome ? row.incomeTypeId : row.categoryId;
-    const categoryName = categoryRepo.list().find((c) => c.id === categoryId)?.name || 'Sin categoría';
-    const recurrent = row.frequency && row.frequency !== 'once';
-
-    const rowEl = document.createElement('div');
-    rowEl.className = 'movement-row';
+    const rowEl = document.createElement('li');
+    rowEl.className = `movement-row movements-row${item.paid ? ' movements-row--paid' : ''}${item.upcoming ? ' movements-row--upcoming' : ''}`;
+    rowEl.dataset.key = item.key;
 
     const icon = document.createElement('span');
-    icon.className = `movement-row__icon${isIncome ? ' movement-row__icon--income' : ' movement-row__icon--expense'}`;
-    icon.innerHTML = iconMarkup(isIncome ? 'trending-up' : 'trending-down', { size: 18 });
+    icon.className = `movement-row__icon movement-row__icon--${kind}`;
+    icon.setAttribute('aria-hidden', 'true');
+    if (item.categoryIcon) {
+      icon.classList.add('movement-row__icon--emoji');
+      icon.textContent = item.categoryIcon;
+    } else {
+      icon.innerHTML = iconMarkup(isIncome ? 'trending-up' : 'trending-down', { size: 18 });
+    }
+
+    const badges = [];
+    if (item.recurrent) badges.push(`<span class="movements-tag">${escapeHtml(frequencyLabel(row.frequency))}</span>`);
+    if (item.paid) badges.push(`<span class="movements-tag movements-tag--paid">${iconMarkup('check', { size: 12 })}Pagado</span>`);
+    else if (item.upcoming) badges.push('<span class="movements-tag">Programado</span>');
 
     const body = document.createElement('div');
     body.className = 'movement-row__body';
     body.innerHTML = `
-      <div class="movement-row__title">${escapeHtml(row.description)}</div>
-      <div class="movement-row__subtitle">${escapeHtml(categoryName)} · ${formatDateShort(row.date)}${recurrent ? ` · ${escapeHtml(frequencyLabel(row.frequency))}` : ''}</div>
+      <div class="movement-row__title">${escapeHtml(row.description || '(sin descripción)')}</div>
+      <div class="movement-row__subtitle">${escapeHtml(item.categoryName)}${badges.length ? ` ${badges.join('')}` : ''}</div>
     `;
 
     const amount = document.createElement('span');
-    amount.className = `movement-row__amount${isIncome ? ' movement-row__amount--income' : ''}`;
-    amount.textContent = `${isIncome ? '+' : '-'}${formatMoney(row.amount)}`;
+    amount.className = `movement-row__amount movement-row__amount--${kind}`;
+    amount.textContent = signedMoney(kind, item.amount);
+    amount.setAttribute('aria-label', `${isIncome ? 'Ingreso' : 'Gasto'} de ${formatMoney(item.amount)}`);
 
-    const menu = createActionMenu(`Más acciones para ${row.description}`, [
-      { label: 'Editar', onClick: () => openMovementForm({ type: kind, existing: row, onSaved: render }) },
-      {
-        label: 'Eliminar',
-        danger: true,
-        onClick: async () => {
-          const confirmed = await confirmDialog({
-            title: `Eliminar ${isIncome ? 'ingreso' : 'gasto'}`,
-            message: recurrent
-              ? `"${escapeHtml(row.description)}" es recurrente (${escapeHtml(frequencyLabel(row.frequency))}). Eliminarlo quitará TODAS sus ocurrencias. ¿Continuar?`
-              : `¿Eliminar "${escapeHtml(row.description)}"? Esta acción no se puede deshacer.`,
-            confirmText: 'Eliminar',
-            danger: true,
-          });
-          if (confirmed) {
-            (isIncome ? IncomeRepository : ExpenseRepository).remove(row.id);
-            showToast(`${isIncome ? 'Ingreso' : 'Gasto'} eliminado`);
-            render();
-          }
-        },
-      },
-    ]);
-
-    rowEl.append(icon, body, amount, menu);
+    rowEl.append(icon, body, amount, renderRowMenu(item));
     return rowEl;
   }
 
+  function renderRowMenu(item) {
+    const { kind, row } = item;
+    const isIncome = kind === 'income';
+    const actions = [
+      { label: 'Editar', onClick: () => openMovementForm({ type: kind, existing: currentRow(item) || row, onSaved: refresh }) },
+      { label: 'Duplicar', onClick: () => duplicateMovement(item) },
+    ];
+    if (!isIncome) {
+      actions.push(item.paid
+        ? { label: 'Marcar como pendiente', onClick: () => togglePaid(item, false) }
+        : { label: 'Marcar como pagado', onClick: () => togglePaid(item, true) });
+    }
+    actions.push({ label: item.recurrent ? 'Eliminar serie…' : 'Eliminar', danger: true, onClick: () => deleteMovement(item) });
+    return createActionMenu(`Acciones para ${row.description || 'movimiento'}`, actions);
+  }
+
+  function repoFor(kind) {
+    return kind === 'income' ? IncomeRepository : ExpenseRepository;
+  }
+
+  function currentRow(item) {
+    return repoFor(item.kind).getById(item.row.id);
+  }
+
+  function duplicateMovement(item) {
+    const copy = repoFor(item.kind).duplicate(item.row.id);
+    if (!copy) return;
+    refresh();
+    showToast(`${item.kind === 'income' ? 'Ingreso' : 'Gasto'} duplicado`, {
+      action: { label: 'Editar copia', onClick: () => openMovementForm({ type: item.kind, existing: repoFor(item.kind).getById(copy.id) || copy, onSaved: refresh }) },
+    });
+  }
+
+  function togglePaid(item, paid) {
+    if (paid) ExpensePaymentRepository.markPaid(item.row.id, item.date, toISODate(new Date()));
+    else ExpensePaymentRepository.markUnpaid(item.row.id, item.date);
+    refresh();
+    showToast(paid ? 'Marcado como pagado' : 'Marcado como pendiente', {
+      action: {
+        label: 'Deshacer',
+        onClick: () => {
+          if (paid) ExpensePaymentRepository.markUnpaid(item.row.id, item.date);
+          else ExpensePaymentRepository.markPaid(item.row.id, item.date, toISODate(new Date()));
+          if (root.isConnected) refresh();
+        },
+      },
+    });
+  }
+
+  // Un movimiento único se elimina al instante con "Deshacer". Una serie recurrente borra TODAS
+  // sus ocurrencias: se confirma antes y además se ofrece "Deshacer".
+  async function deleteMovement(item) {
+    const { kind, row } = item;
+    const isIncome = kind === 'income';
+    if (item.recurrent) {
+      const confirmed = await confirmDialog({
+        title: `Eliminar ${isIncome ? 'ingreso' : 'gasto'} recurrente`,
+        message: `"${escapeHtml(row.description)}" se repite (${escapeHtml(frequencyLabel(row.frequency))}). Eliminarlo quitará TODAS sus ocurrencias, también las de otros periodos. ¿Continuar?`,
+        confirmText: 'Eliminar serie',
+        danger: true,
+      });
+      if (!confirmed) return;
+    }
+    const snapshot = currentRow(item) || row;
+    const payments = isIncome ? [] : ExpensePaymentRepository.forExpense(row.id);
+    repoFor(kind).remove(row.id);
+    refresh();
+    showToast(`${isIncome ? 'Ingreso' : 'Gasto'} eliminado`, {
+      action: {
+        label: 'Deshacer',
+        onClick: () => {
+          if (isIncome) IncomeRepository.restore(snapshot);
+          else ExpenseRepository.restore(snapshot, payments);
+          if (root.isConnected) refresh();
+        },
+      },
+    });
+  }
+
   // Gestión avanzada (dueDay, método de pago, categorías) vive en las pantallas completas
-  // de Ingresos/Gastos: ya no están en el sidebar directo, pero siguen 100% funcionales y
-  // accesibles a un toque desde aquí.
+  // de Ingresos/Gastos, a un toque desde aquí.
   function renderManageLinks() {
     const wrap = document.createElement('div');
-    wrap.className = 'flex flex-wrap gap-sm mt-md';
+    wrap.className = 'movements-manage';
     wrap.innerHTML = `
       <a href="#/ingresos" class="btn btn--ghost">Gestionar ingresos</a>
       <a href="#/gastos" class="btn btn--ghost">Gestionar gastos</a>
@@ -204,4 +469,6 @@ export function renderMovementsModule(container) {
   }
 
   render();
+  const offQuick = on('expense:quick-added', () => refreshAfterAdd('expense'));
+  return () => { offQuick?.(); };
 }

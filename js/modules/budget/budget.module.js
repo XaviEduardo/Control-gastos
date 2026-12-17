@@ -7,7 +7,7 @@ import { renderEmptyState } from '../../components/empty-state.js';
 import { openModal } from '../../components/modal.js';
 import { confirmDialog } from '../../components/confirm-dialog.js';
 import { showToast } from '../../components/toast.js';
-import { parseFlexibleDate } from '../../core/dates.js';
+import { parseFlexibleDate, formatDateShort, startOfWeek, endOfWeek, MONTH_NAMES } from '../../core/dates.js';
 import { isRequired, isNonNegativeNumber, validate, escapeHtml } from '../../core/validators.js';
 
 const expenseCategoryRepo = createCategoryRepository('expenseCategories');
@@ -32,14 +32,14 @@ export function renderBudgetModule(container) {
     root.innerHTML = '';
     const { month, week } = currentPeriods();
 
-    root.appendChild(renderHeader());
+    root.appendChild(renderHeader(month, week));
 
     root.appendChild(renderBudgetCard({
       title: 'Presupuesto mensual total',
       budget: BudgetRepository.find('monthly'),
       period: month,
       scope: 'monthly',
-      emptyMessage: 'Configura cuánto quieres gastar como máximo este mes.',
+      emptyMessage: 'Define tu límite mensual de gastos.',
     }));
 
     root.appendChild(renderBudgetCard({
@@ -47,7 +47,7 @@ export function renderBudgetModule(container) {
       budget: BudgetRepository.find('weekly'),
       period: week,
       scope: 'weekly',
-      emptyMessage: 'Configura cuánto quieres gastar como máximo esta semana.',
+      emptyMessage: 'Define tu límite semanal de gastos.',
     }));
 
     root.appendChild(renderBudgetCard({
@@ -55,18 +55,22 @@ export function renderBudgetModule(container) {
       budget: BudgetRepository.find('grocery'),
       period: month,
       scope: 'grocery',
-      emptyMessage: 'Configura cuánto quieres gastar en mandado este mes.',
+      emptyMessage: 'Define cuánto quieres destinar al mandado cada mes.',
     }));
 
     root.appendChild(renderCategoryBudgets(month));
   }
 
-  function renderHeader() {
+  function renderHeader(month, week) {
     const wrap = document.createElement('div');
     wrap.className = 'dashboard-header mb-md';
     wrap.innerHTML = `
       <div class="dashboard-header__eyebrow">Finanzas</div>
-      <h2 class="dashboard-header__title">Presupuesto</h2>
+      <h2 class="dashboard-header__title">Límites de gasto</h2>
+      <div class="period-links">
+        <a href="#/mes">Mes · ${MONTH_NAMES[month.date.getMonth()]} ${month.date.getFullYear()}</a>
+        <a href="#/semana">Semana · ${formatDateShort(startOfWeek(week.date))} – ${formatDateShort(endOfWeek(week.date))}</a>
+      </div>
     `;
     return wrap;
   }
