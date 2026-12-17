@@ -34,7 +34,7 @@ export function renderLevelTwo(state, onChange) {
   const lists = GroceryListRepository.list();
   if (!lists.length) {
     card.appendChild(renderEmptyState({
-      icon: '🛒',
+      iconMarkup: 'cart',
       title: 'Sin listas de mandado',
       message: 'Crea una lista desde Mandado > Mi lista.',
     }));
@@ -58,7 +58,7 @@ export function renderLevelTwo(state, onChange) {
 
   if (!result.totalItemCount) {
     card.appendChild(renderEmptyState({
-      icon: '🥕',
+      iconMarkup: 'scale',
       title: 'Esta lista todavía no tiene productos',
       message: 'Agrega productos desde Mandado > Mi lista.',
     }));
@@ -74,7 +74,7 @@ export function renderLevelTwo(state, onChange) {
 
   if (!result.comparableCount) {
     card.appendChild(renderEmptyState({
-      icon: '💲',
+      iconMarkup: 'tag',
       title: 'Sin precios registrados para los productos de esta lista',
       message: 'Registra precios para comenzar a comparar tiendas.',
       actionLabel: '+ Registrar precio',

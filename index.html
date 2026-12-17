@@ -15,13 +15,37 @@
 <meta name="apple-mobile-web-app-title" content="Gastos">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="stylesheet" href="css/variables.css">
+<link rel="stylesheet" href="css/themes.css">
 <link rel="stylesheet" href="css/base.css">
 <link rel="stylesheet" href="css/layout.css">
 <link rel="stylesheet" href="css/components.css">
 <link rel="stylesheet" href="css/utilities.css">
 <link rel="stylesheet" href="css/responsive.css">
+<link rel="stylesheet" href="css/auth.css">
+<link rel="stylesheet" href="css/loading.css">
+<!-- T9: aplica modo/paleta guardados ANTES del primer pintado (script clásico externo, sin
+     defer, después de las hojas de estilo) y vigila #bootSplash. Ver js/theme-boot.js. -->
+<script src="js/theme-boot.js"></script>
 </head>
 <body>
+  <!-- T9: pantalla de arranque. Solo HTML + css/loading.css, visible desde el primer pintado
+       (sin JS). js/core/boot-splash.js la oculta al mostrarse el login o al terminar
+       State.init; js/theme-boot.js muestra "No se pudo cargar" si sigue visible a los ~12 s. -->
+  <div class="boot-splash" id="bootSplash" role="status" aria-live="polite" aria-busy="true">
+    <div class="boot-splash__inner">
+      <svg class="boot-splash__logo" viewBox="0 0 64 64" width="72" height="72" fill="none" aria-hidden="true">
+        <rect class="boot-splash__logo-bg" x="2" y="2" width="60" height="60" rx="18"/>
+        <path class="boot-splash__logo-stroke" pathLength="1" d="M15 23a5 5 0 0 1 5-5h22a5 5 0 0 1 5 5v18a5 5 0 0 1-5 5H20a5 5 0 0 1-5-5z"/>
+        <path class="boot-splash__logo-stroke boot-splash__logo-stroke--late" pathLength="1" d="M47 28h-7a4 4 0 0 0 0 8h7"/>
+        <circle class="boot-splash__logo-dot" cx="40.5" cy="32" r="1.8"/>
+      </svg>
+      <p class="boot-splash__name">Control de Gastos</p>
+      <div class="boot-splash__bar" aria-hidden="true"><span></span></div>
+      <p class="boot-splash__message" data-boot-message>Preparando tus finanzas…</p>
+      <button type="button" class="btn btn--primary boot-splash__retry" data-boot-retry>Reintentar</button>
+    </div>
+  </div>
+
   <a class="skip-link" href="#appContent">Saltar al contenido</a>
   <button type="button" class="sidebar-toggle" id="sidebarToggle" aria-label="Abrir menú" aria-expanded="false" aria-controls="sidebar">
     <span></span><span></span><span></span>

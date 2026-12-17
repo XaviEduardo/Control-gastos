@@ -71,7 +71,7 @@ export function renderReportsModule(container) {
     const hasAnyData = State.getCollection('incomes').length > 0 || State.getCollection('expenses').length > 0;
     if (!hasAnyData) {
       root.appendChild(renderEmptyState({
-        icon: '📑',
+        iconMarkup: 'bar-chart',
         title: 'Todavía no hay datos para generar reportes',
         message: 'Agrega ingresos y gastos para ver aquí tus reportes.',
       }));

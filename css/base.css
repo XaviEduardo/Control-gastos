@@ -74,7 +74,7 @@ input.input--error:focus-visible, select.input--error:focus-visible, textarea.in
   outline-color: var(--color-danger);
 }
 
-label {
+label, .form-label {
   display: block;
   font-size: var(--font-size-sm);
   color: var(--color-text-muted);
@@ -110,19 +110,21 @@ label {
 .btn--lg { min-height: var(--control-height-lg); padding: 14px 20px; }
 .btn--block { display: flex; width: 100%; }
 
-/* Estado "enviando": spinner CSS (sin imágenes) a la izquierda del texto. */
+/* Estado "enviando": spinner CSS (sin imágenes) a la izquierda del texto. Mismo estilo que
+   .spinner (css/loading.css, T9): pista translúcida del color del texto + arco sólido, así
+   hereda el tema/paleta del botón. */
 .btn[aria-busy="true"] { cursor: progress; }
 .btn[aria-busy="true"]:disabled { opacity: 0.85; }
 .btn[aria-busy="true"]::before {
   content: "";
+  flex: none;
   width: 1em;
   height: 1em;
-  border: 2px solid currentColor;
-  border-right-color: transparent;
+  border: 2px solid color-mix(in srgb, currentColor 28%, transparent);
+  border-top-color: currentColor;
   border-radius: 50%;
-  animation: btn-spin 0.7s linear infinite;
+  animation: cg-spin 0.75s linear infinite;
 }
-@keyframes btn-spin { to { transform: rotate(360deg); } }
 
 /* Radio/checkbox con etiqueta: objetivo táctil de 44px, reutilizable en formularios. */
 .choice {
@@ -151,7 +153,8 @@ label {
 .btn--ghost { background: transparent; border-color: var(--color-border); color: var(--color-text); }
 .btn--ghost:hover { background: var(--color-bg); }
 .btn--danger { background: var(--color-danger); color: var(--color-on-primary); }
-.btn--danger:hover { background: #b83a3a; }
+/* Sin hex fijo (T9): en oscuro el texto del botón es oscuro (--color-on-primary). */
+.btn--danger:hover { filter: brightness(0.92); }
 
 /* Botón cuadrado para acciones compactas sin texto (editar, eliminar, cerrar). Combinar con
  * una variante de color (btn--ghost/btn--danger/etc.), ej. class="btn btn--icon btn--ghost".

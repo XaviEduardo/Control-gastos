@@ -53,7 +53,7 @@ export function renderTopProducts(period) {
   const entries = topProducts(period);
   if (!entries.length) {
     card.appendChild(renderEmptyState({
-      icon: '🥕',
+      iconMarkup: 'box',
       title: 'Sin datos de mandado en este periodo',
       message: 'Registra cantidades y precios en tus listas de mandado (Mandado > Mi lista) para ver aquí tus productos principales.',
     }));
@@ -91,7 +91,7 @@ export function renderPriceEvolutionSection(parent, state, charts, onChange) {
 
   if (!products.length) {
     wrap.appendChild(renderEmptyState({
-      icon: '📈',
+      iconMarkup: 'trending-up',
       title: 'Sin precios registrados todavía',
       message: 'Registra precios desde Mandado > Historial de precios.',
     }));
@@ -200,7 +200,7 @@ export function renderCheapestStores() {
   const { ranked, comparableProducts } = cheapestStores();
   if (!comparableProducts) {
     card.appendChild(renderEmptyState({
-      icon: '🏬',
+      iconMarkup: 'store',
       title: 'Sin datos suficientes todavía',
       message: 'Registra el precio de al menos un mismo producto en 2 o más tiendas para comparar.',
     }));
@@ -233,7 +233,7 @@ export function renderSavingsSection(period) {
   const lists = listsInPeriod(period);
   if (!lists.length) {
     card.appendChild(renderEmptyState({
-      icon: '💰',
+      iconMarkup: 'wallet',
       title: 'Sin listas de mandado en este periodo',
       message: 'Crea una lista en Mandado > Mi lista para ver aquí el ahorro potencial.',
     }));
@@ -245,7 +245,7 @@ export function renderSavingsSection(period) {
 
   if (!withSavings.length) {
     card.appendChild(renderEmptyState({
-      icon: '💰',
+      iconMarkup: 'wallet',
       title: 'Sin datos suficientes para calcular ahorro',
       message: 'Ninguna tienda tiene precio registrado para todos los productos comparables de tus listas de este periodo todavía.',
     }));

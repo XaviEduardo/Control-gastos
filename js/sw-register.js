@@ -35,10 +35,13 @@ function showUpdateBanner(worker) {
 }
 
 if ('serviceWorker' in navigator) {
-  // Recarga una sola vez cuando el SW nuevo toma el control (evita bucles).
+  // Recarga una sola vez cuando el SW nuevo toma el control (evita bucles). Solo si la página
+  // ya estaba controlada al cargar: en la primera instalación, clients.claim() también dispara
+  // `controllerchange` y no hay versión vieja que reemplazar (recargar ahí interrumpía el login).
+  const hadController = Boolean(navigator.serviceWorker.controller);
   let reloading = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (reloading) return;
+    if (reloading || !hadController) return;
     reloading = true;
     window.location.reload();
   });

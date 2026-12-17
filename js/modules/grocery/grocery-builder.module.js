@@ -52,7 +52,7 @@ export function renderGroceryBuilderModule(container) {
     if (!hasCatalog()) {
       root.appendChild(renderTitleOnly());
       root.appendChild(renderEmptyState({
-        icon: '🧺',
+        iconMarkup: 'cart',
         title: 'Tu catálogo está vacío',
         message: 'Agrega o importa los productos que sueles comprar; después solo los marcas aquí.',
         actionLabel: 'Ir al catálogo',
@@ -160,7 +160,7 @@ export function renderGroceryBuilderModule(container) {
   function renderNoResults() {
     const term = view.search.trim();
     const wrap = renderEmptyState({
-      icon: '🔍',
+      iconMarkup: 'box',
       title: 'Sin resultados',
       message: term ? 'Ese producto no está en tu catálogo.' : 'No hay productos en este filtro.',
     });

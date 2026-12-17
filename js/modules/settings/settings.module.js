@@ -9,7 +9,10 @@ import State from '../../core/state.js';
 import StorageService from '../../core/storage.js';
 import { setCurrency } from '../../core/currency.js';
 import { signOut } from '../../core/auth.js';
-import { getTheme, setTheme } from '../../core/theme.js';
+import {
+  PALETTES, getAppearance, setMode, setPalette,
+} from '../../core/theme.js';
+import { on } from '../../core/events.js';
 import { DEFAULT_REMINDERS_DAYS_AHEAD } from '../../services/remindersService.js';
 import { confirmDialog } from '../../components/confirm-dialog.js';
 import { showToast } from '../../components/toast.js';
@@ -25,10 +28,12 @@ const CURRENCY_OPTIONS = [
   { value: 'EUR', label: 'EUR — Euro' },
 ];
 
-const THEME_OPTIONS = [
-  { value: 'light', label: 'Claro' },
-  { value: 'dark', label: 'Oscuro' },
-  { value: 'system', label: 'Sistema' },
+// T9: modo + paleta (ver js/core/theme.js). El valor anterior `settings.theme` se migra solo
+// (theme.js lo lee como `mode` si aún no existe).
+const MODE_OPTIONS = [
+  { value: 'system', label: 'Sistema', icon: 'device' },
+  { value: 'light', label: 'Claro', icon: 'sun' },
+  { value: 'dark', label: 'Oscuro', icon: 'moon' },
 ];
 
 const REMINDERS_DAYS_OPTIONS = [3, 7, 14, 30];
@@ -50,6 +55,7 @@ const COLLECTION_LABELS = {
 };
 
 export function renderSettingsModule(container) {
+  let offThemeChange = null;
   const root = document.createElement('div');
   root.className = 'module-view';
   container.appendChild(root);
@@ -187,26 +193,92 @@ export function renderSettingsModule(container) {
     });
   }
 
-  // ---------- Apariencia ----------
+  // ---------- Apariencia (T9) ----------
+  // Dos grupos de radios nativos (role=radiogroup implícito por name + fieldset): flechas para
+  // moverse, Espacio/clic para elegir, estado "checked" anunciado por el lector de pantalla.
+  // El cambio se aplica al instante (transición suave en theme.js) y se guarda solo; no se
+  // vuelve a renderizar toda la página para no perder el foco al usar las flechas.
+
+  function resolvedModeNow(mode) {
+    if (mode === 'light' || mode === 'dark') return mode;
+    return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  }
+
+  function paintPalettePreviews(section) {
+    const mode = resolvedModeNow(getAppearance().mode);
+    section.querySelectorAll('[data-palette-preview]').forEach((preview) => {
+      const palette = PALETTES.find((p) => p.id === preview.dataset.palettePreview);
+      const colors = palette[mode];
+      preview.style.setProperty('--pv-primary', colors.primary);
+      preview.style.setProperty('--pv-accent', colors.accent);
+      preview.style.setProperty('--pv-bg', colors.bg);
+      preview.style.setProperty('--pv-surface', colors.surface);
+      preview.style.setProperty('--pv-text', colors.text);
+      preview.style.setProperty('--pv-strong', colors.strong);
+    });
+  }
 
   function renderAppearanceSection() {
-    const select = document.createElement('select');
-    select.setAttribute('aria-label', 'Apariencia');
-    select.style.width = 'auto';
-    select.innerHTML = THEME_OPTIONS.map((t) => `<option value="${t.value}">${escapeHtml(t.label)}</option>`).join('');
-    select.value = getTheme();
-    select.addEventListener('change', () => {
-      setTheme(select.value);
-      showToast('Apariencia actualizada');
-    });
+    const current = getAppearance();
+    const section = document.createElement('div');
+    section.className = 'settings-section mb-md';
+    section.innerHTML = `
+      <div class="settings-section__title">Apariencia</div>
+      <div class="settings-list appearance">
+        <fieldset class="appearance__group" role="radiogroup" aria-labelledby="appearanceModeLegend" aria-describedby="appearanceModeHint">
+          <legend class="appearance__legend" id="appearanceModeLegend">Modo</legend>
+          <div class="segmented">
+            ${MODE_OPTIONS.map((m) => `
+              <label class="segmented__option">
+                <input type="radio" name="appearanceMode" value="${m.value}"${m.value === current.mode ? ' checked' : ''}>
+                <span class="segmented__body">${iconMarkup(m.icon, { size: 16 })}<span>${escapeHtml(m.label)}</span></span>
+              </label>`).join('')}
+          </div>
+          <p class="appearance__hint" id="appearanceModeHint">"Sistema" sigue el modo claro/oscuro de tu dispositivo.</p>
+        </fieldset>
+        <fieldset class="appearance__group" role="radiogroup" aria-labelledby="appearancePaletteLegend">
+          <legend class="appearance__legend" id="appearancePaletteLegend">Paleta de color</legend>
+          <div class="palette-grid">
+            ${PALETTES.map((p) => `
+              <label class="palette-card">
+                <input type="radio" name="appearancePalette" value="${p.id}"${p.id === current.palette ? ' checked' : ''}>
+                <span class="palette-card__preview" data-palette-preview="${p.id}" aria-hidden="true">
+                  <span class="palette-card__bar"></span>
+                  <span class="palette-card__panel">
+                    <span class="palette-card__line"></span>
+                    <span class="palette-card__line palette-card__line--short"></span>
+                    <span class="palette-card__row"><span class="palette-card__btn"></span><span class="palette-card__dot"></span></span>
+                  </span>
+                </span>
+                <span class="palette-card__footer">
+                  <span class="palette-card__name">${escapeHtml(p.name)}</span>
+                  <span class="palette-card__check" aria-hidden="true">${iconMarkup('check', { size: 14 })}</span>
+                </span>
+              </label>`).join('')}
+          </div>
+        </fieldset>
+      </div>
+    `;
+    paintPalettePreviews(section);
 
-    const row = settingsControlRow({
-      icon: 'settings',
-      title: 'Apariencia',
-      subtitle: '"Sistema" sigue el modo claro/oscuro de tu dispositivo',
-      control: select,
+    section.querySelectorAll('input[name="appearanceMode"]').forEach((input) => {
+      input.addEventListener('change', () => {
+        if (!input.checked) return;
+        setMode(input.value);
+        paintPalettePreviews(section);
+      });
     });
-    return renderSection('Apariencia', [row]);
+    section.querySelectorAll('input[name="appearancePalette"]').forEach((input) => {
+      input.addEventListener('change', () => {
+        if (input.checked) setPalette(input.value);
+      });
+    });
+    // Si cambia el modo del sistema con "Sistema" elegido, las vistas previas lo siguen.
+    offThemeChange?.();
+    offThemeChange = on('theme:change', () => {
+      if (section.isConnected) paintPalettePreviews(section);
+    });
+    return section;
   }
 
   // ---------- Recordatorios ----------
@@ -254,6 +326,7 @@ export function renderSettingsModule(container) {
       offline: 'sin conexión - guardado local',
       auth: 'sesión terminada - guardado local',
       conflict: 'conflicto de sincronización - pendiente de decidir',
+      stale: 'pestaña desactualizada - recarga para seguir guardando',
     };
     const syncText = SYNC_TEXT[sync.state]
       || (sync.dirty ? 'guardado local - pendiente de nube' : 'sincronizado con la nube');
@@ -449,4 +522,5 @@ export function renderSettingsModule(container) {
   }
 
   render();
+  return () => offThemeChange?.();
 }

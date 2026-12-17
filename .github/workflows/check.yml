@@ -1,0 +1,37 @@
+name: check
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+
+      - name: Sintaxis de modulos ES (node --check)
+        run: |
+          status=0
+          while IFS= read -r f; do
+            # theme-boot.js, sw-register.js y sw.js son scripts clasicos; el resto, modulos ES.
+            case "$f" in
+              js/theme-boot.js|js/sw-register.js|sw.js) node --check "$f" || status=1 ;;
+              *) node --input-type=module --check < "$f" || { echo "Error de sintaxis en $f"; status=1; } ;;
+            esac
+          done < <(find js sw.js -name '*.js' -not -path 'js/vendor/*' | sort)
+          exit $status
+
+      - name: APP_SHELL de sw.js consistente
+        run: |
+          status=0
+          while IFS= read -r f; do
+            [ -e "$f" ] || { echo "sw.js referencia un archivo inexistente: $f"; status=1; }
+          done < <(grep -o "'\./[^']*'" sw.js | tr -d "'")
+          while IFS= read -r f; do
+            grep -q "'\./$f'" sw.js || { echo "Fuera de APP_SHELL: $f"; status=1; }
+          done < <(find js css \( -name '*.js' -o -name '*.css' \) -not -path 'js/vendor/*' | sort)
+          exit $status

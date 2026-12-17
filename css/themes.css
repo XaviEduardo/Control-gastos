@@ -1,0 +1,378 @@
+/* Paletas de color (T9). Cada paleta redefine SOLO tokens de color sobre el mismo mecanismo de
+   modo de css/variables.css: `:root[data-palette="id"]` = claro; los dos bloques oscuros
+   (preferencia del sistema sin data-theme="light" + data-theme="dark" explícito) llevan los
+   MISMOS valores a propósito — si se ajusta uno, replicar el otro. La especificidad (0,3,0) de
+   los bloques oscuros gana a la del claro (0,2,0), y este archivo se carga después de
+   variables.css, así que el claro de la paleta gana al oscuro por defecto (Índigo).
+   "Índigo" es la paleta por defecto: vive en variables.css y no necesita bloque aquí.
+   Semánticos (éxito/alerta/peligro) son comunes a todas las paletas para conservar su
+   significado; --chart-1..4 = primary/success/warning/danger (ver variables.css).
+   Contraste AA verificado numéricamente (texto ≥ 4.5:1 sobre bg/surface/secondary/elevated,
+   texto de botón ≥ 4.5:1, gráficas/foco ≥ 3:1) — al cambiar un valor, volver a medirlo.
+   La lista de paletas para la UI vive en js/core/theme.js (PALETTES) y sus colores de barra del
+   navegador en js/theme-boot.js. */
+
+/* ---------- Esmeralda ---------- */
+:root[data-palette="esmeralda"] {
+  --color-primary: #047857;
+  --color-primary-hover: #065F46;
+  --color-primary-soft: #E6F6EE;
+  --color-primary-strong: #053B2C;
+  --color-on-primary: #FFFFFF;
+  --color-focus: #059669;
+  --color-accent: #B45309;
+  --color-bg: #F4F8F6;
+  --color-surface: #FFFFFF;
+  --color-surface-elevated: #FFFFFF;
+  --color-surface-secondary: #EBF3EE;
+  --color-border: #D9E6DF;
+  --color-text: #0F1A15;
+  --color-text-secondary: #3D4C45;
+  --color-text-muted: #5C6B64;
+  --color-info: #047857;
+  --color-info-soft: #E6F6EE;
+  --chart-5: #B45309;
+  --chart-6: #0E7490;
+  --chart-7: #7C3AED;
+  --chart-8: #64748B;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-palette="esmeralda"]:not([data-theme="light"]) {
+    --color-primary: #34D399;
+    --color-primary-hover: #6EE7B7;
+    --color-primary-soft: rgba(52, 211, 153, 0.16);
+    --color-primary-strong: #064E3B;
+    --color-on-primary: #04130D;
+    --color-focus: #6EE7B7;
+    --color-accent: #FBBF24;
+    --color-bg: #0B1210;
+    --color-surface: #121C18;
+    --color-surface-elevated: #18241F;
+    --color-surface-secondary: #18241F;
+    --color-border: #253530;
+    --color-text: #ECF5F0;
+    --color-text-secondary: #AFC2B8;
+    --color-text-muted: #8DA096;
+    --color-info: #34D399;
+    --color-info-soft: rgba(52, 211, 153, 0.16);
+    --chart-5: #FBBF24;
+    --chart-6: #22D3EE;
+    --chart-7: #A78BFA;
+    --chart-8: #94A3B8;
+  }
+}
+:root[data-palette="esmeralda"][data-theme="dark"] {
+  --color-primary: #34D399;
+  --color-primary-hover: #6EE7B7;
+  --color-primary-soft: rgba(52, 211, 153, 0.16);
+  --color-primary-strong: #064E3B;
+  --color-on-primary: #04130D;
+  --color-focus: #6EE7B7;
+  --color-accent: #FBBF24;
+  --color-bg: #0B1210;
+  --color-surface: #121C18;
+  --color-surface-elevated: #18241F;
+  --color-surface-secondary: #18241F;
+  --color-border: #253530;
+  --color-text: #ECF5F0;
+  --color-text-secondary: #AFC2B8;
+  --color-text-muted: #8DA096;
+  --color-info: #34D399;
+  --color-info-soft: rgba(52, 211, 153, 0.16);
+  --chart-5: #FBBF24;
+  --chart-6: #22D3EE;
+  --chart-7: #A78BFA;
+  --chart-8: #94A3B8;
+}
+
+/* ---------- Océano ---------- */
+:root[data-palette="oceano"] {
+  --color-primary: #0369A1;
+  --color-primary-hover: #075985;
+  --color-primary-soft: #E6F2FA;
+  --color-primary-strong: #0C2D48;
+  --color-on-primary: #FFFFFF;
+  --color-focus: #0284C7;
+  --color-accent: #0F766E;
+  --color-bg: #F3F7FA;
+  --color-surface: #FFFFFF;
+  --color-surface-elevated: #FFFFFF;
+  --color-surface-secondary: #EAF1F6;
+  --color-border: #D7E3EC;
+  --color-text: #0E1822;
+  --color-text-secondary: #3B4A58;
+  --color-text-muted: #5A6977;
+  --color-info: #0369A1;
+  --color-info-soft: #E6F2FA;
+  --chart-5: #0F766E;
+  --chart-6: #6D28D9;
+  --chart-7: #EA580C;
+  --chart-8: #64748B;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-palette="oceano"]:not([data-theme="light"]) {
+    --color-primary: #38BDF8;
+    --color-primary-hover: #7DD3FC;
+    --color-primary-soft: rgba(56, 189, 248, 0.16);
+    --color-primary-strong: #0C3B5E;
+    --color-on-primary: #06121C;
+    --color-focus: #7DD3FC;
+    --color-accent: #2DD4BF;
+    --color-bg: #0A1118;
+    --color-surface: #111B24;
+    --color-surface-elevated: #17232E;
+    --color-surface-secondary: #17232E;
+    --color-border: #243442;
+    --color-text: #EAF3FA;
+    --color-text-secondary: #AEC0CE;
+    --color-text-muted: #8A9CAC;
+    --color-info: #38BDF8;
+    --color-info-soft: rgba(56, 189, 248, 0.16);
+    --chart-5: #2DD4BF;
+    --chart-6: #A78BFA;
+    --chart-7: #FB923C;
+    --chart-8: #94A3B8;
+  }
+}
+:root[data-palette="oceano"][data-theme="dark"] {
+  --color-primary: #38BDF8;
+  --color-primary-hover: #7DD3FC;
+  --color-primary-soft: rgba(56, 189, 248, 0.16);
+  --color-primary-strong: #0C3B5E;
+  --color-on-primary: #06121C;
+  --color-focus: #7DD3FC;
+  --color-accent: #2DD4BF;
+  --color-bg: #0A1118;
+  --color-surface: #111B24;
+  --color-surface-elevated: #17232E;
+  --color-surface-secondary: #17232E;
+  --color-border: #243442;
+  --color-text: #EAF3FA;
+  --color-text-secondary: #AEC0CE;
+  --color-text-muted: #8A9CAC;
+  --color-info: #38BDF8;
+  --color-info-soft: rgba(56, 189, 248, 0.16);
+  --chart-5: #2DD4BF;
+  --chart-6: #A78BFA;
+  --chart-7: #FB923C;
+  --chart-8: #94A3B8;
+}
+
+/* ---------- Atardecer ---------- */
+:root[data-palette="atardecer"] {
+  --color-primary: #C2410C;
+  --color-primary-hover: #9A3412;
+  --color-primary-soft: #FFF0E6;
+  --color-primary-strong: #431407;
+  --color-on-primary: #FFFFFF;
+  --color-focus: #EA580C;
+  --color-accent: #BE185D;
+  --color-bg: #FBF7F4;
+  --color-surface: #FFFFFF;
+  --color-surface-elevated: #FFFFFF;
+  --color-surface-secondary: #F6EFEA;
+  --color-border: #EEE1D8;
+  --color-text: #1C1410;
+  --color-text-secondary: #54443B;
+  --color-text-muted: #746359;
+  --color-info: #C2410C;
+  --color-info-soft: #FFF0E6;
+  --chart-5: #BE185D;
+  --chart-6: #7C3AED;
+  --chart-7: #0E7490;
+  --chart-8: #78716C;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-palette="atardecer"]:not([data-theme="light"]) {
+    --color-primary: #FB923C;
+    --color-primary-hover: #FDBA74;
+    --color-primary-soft: rgba(251, 146, 60, 0.16);
+    --color-primary-strong: #7C2D12;
+    --color-on-primary: #1A0E07;
+    --color-focus: #FDBA74;
+    --color-accent: #F472B6;
+    --color-bg: #14100D;
+    --color-surface: #1E1814;
+    --color-surface-elevated: #27201B;
+    --color-surface-secondary: #27201B;
+    --color-border: #3A2F28;
+    --color-text: #F8F0EA;
+    --color-text-secondary: #CDBCB0;
+    --color-text-muted: #A69386;
+    --color-info: #FB923C;
+    --color-info-soft: rgba(251, 146, 60, 0.16);
+    --chart-5: #F472B6;
+    --chart-6: #A78BFA;
+    --chart-7: #22D3EE;
+    --chart-8: #A8A29E;
+  }
+}
+:root[data-palette="atardecer"][data-theme="dark"] {
+  --color-primary: #FB923C;
+  --color-primary-hover: #FDBA74;
+  --color-primary-soft: rgba(251, 146, 60, 0.16);
+  --color-primary-strong: #7C2D12;
+  --color-on-primary: #1A0E07;
+  --color-focus: #FDBA74;
+  --color-accent: #F472B6;
+  --color-bg: #14100D;
+  --color-surface: #1E1814;
+  --color-surface-elevated: #27201B;
+  --color-surface-secondary: #27201B;
+  --color-border: #3A2F28;
+  --color-text: #F8F0EA;
+  --color-text-secondary: #CDBCB0;
+  --color-text-muted: #A69386;
+  --color-info: #FB923C;
+  --color-info-soft: rgba(251, 146, 60, 0.16);
+  --chart-5: #F472B6;
+  --chart-6: #A78BFA;
+  --chart-7: #22D3EE;
+  --chart-8: #A8A29E;
+}
+
+/* ---------- Violeta ---------- */
+:root[data-palette="violeta"] {
+  --color-primary: #7C3AED;
+  --color-primary-hover: #6D28D9;
+  --color-primary-soft: #F3EEFE;
+  --color-primary-strong: #2E1065;
+  --color-on-primary: #FFFFFF;
+  --color-focus: #8B5CF6;
+  --color-accent: #BE185D;
+  --color-bg: #F8F6FC;
+  --color-surface: #FFFFFF;
+  --color-surface-elevated: #FFFFFF;
+  --color-surface-secondary: #F1EDF9;
+  --color-border: #E5DEF3;
+  --color-text: #18131F;
+  --color-text-secondary: #4A4359;
+  --color-text-muted: #6A6280;
+  --color-info: #7C3AED;
+  --color-info-soft: #F3EEFE;
+  --chart-5: #BE185D;
+  --chart-6: #0E7490;
+  --chart-7: #EA580C;
+  --chart-8: #64748B;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-palette="violeta"]:not([data-theme="light"]) {
+    --color-primary: #A78BFA;
+    --color-primary-hover: #C4B5FD;
+    --color-primary-soft: rgba(167, 139, 250, 0.16);
+    --color-primary-strong: #4C1D95;
+    --color-on-primary: #120B1F;
+    --color-focus: #C4B5FD;
+    --color-accent: #F472B6;
+    --color-bg: #100D16;
+    --color-surface: #18141F;
+    --color-surface-elevated: #201B29;
+    --color-surface-secondary: #201B29;
+    --color-border: #2F2839;
+    --color-text: #F3EFFA;
+    --color-text-secondary: #BCB3CD;
+    --color-text-muted: #9A91AD;
+    --color-info: #A78BFA;
+    --color-info-soft: rgba(167, 139, 250, 0.16);
+    --chart-5: #F472B6;
+    --chart-6: #22D3EE;
+    --chart-7: #FB923C;
+    --chart-8: #94A3B8;
+  }
+}
+:root[data-palette="violeta"][data-theme="dark"] {
+  --color-primary: #A78BFA;
+  --color-primary-hover: #C4B5FD;
+  --color-primary-soft: rgba(167, 139, 250, 0.16);
+  --color-primary-strong: #4C1D95;
+  --color-on-primary: #120B1F;
+  --color-focus: #C4B5FD;
+  --color-accent: #F472B6;
+  --color-bg: #100D16;
+  --color-surface: #18141F;
+  --color-surface-elevated: #201B29;
+  --color-surface-secondary: #201B29;
+  --color-border: #2F2839;
+  --color-text: #F3EFFA;
+  --color-text-secondary: #BCB3CD;
+  --color-text-muted: #9A91AD;
+  --color-info: #A78BFA;
+  --color-info-soft: rgba(167, 139, 250, 0.16);
+  --chart-5: #F472B6;
+  --chart-6: #22D3EE;
+  --chart-7: #FB923C;
+  --chart-8: #94A3B8;
+}
+
+/* ---------- Grafito ---------- */
+:root[data-palette="grafito"] {
+  --color-primary: #334155;
+  --color-primary-hover: #1E293B;
+  --color-primary-soft: #EEF1F5;
+  --color-primary-strong: #0F172A;
+  --color-on-primary: #FFFFFF;
+  --color-focus: #475569;
+  --color-accent: #B45309;
+  --color-bg: #F5F6F7;
+  --color-surface: #FFFFFF;
+  --color-surface-elevated: #FFFFFF;
+  --color-surface-secondary: #EEF0F2;
+  --color-border: #DFE2E6;
+  --color-text: #111418;
+  --color-text-secondary: #444B55;
+  --color-text-muted: #626974;
+  --color-info: #334155;
+  --color-info-soft: #EEF1F5;
+  --chart-5: #B45309;
+  --chart-6: #0E7490;
+  --chart-7: #7C3AED;
+  --chart-8: #BE185D;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-palette="grafito"]:not([data-theme="light"]) {
+    --color-primary: #CBD5E1;
+    --color-primary-hover: #E2E8F0;
+    --color-primary-soft: rgba(203, 213, 225, 0.12);
+    --color-primary-strong: #1E293B;
+    --color-on-primary: #0B0D10;
+    --color-focus: #E2E8F0;
+    --color-accent: #FBBF24;
+    --color-bg: #0B0D10;
+    --color-surface: #15181C;
+    --color-surface-elevated: #1C2025;
+    --color-surface-secondary: #1C2025;
+    --color-border: #2A2F36;
+    --color-text: #F1F3F5;
+    --color-text-secondary: #B4BAC2;
+    --color-text-muted: #8F96A0;
+    --color-info: #CBD5E1;
+    --color-info-soft: rgba(203, 213, 225, 0.12);
+    --chart-5: #FBBF24;
+    --chart-6: #22D3EE;
+    --chart-7: #A78BFA;
+    --chart-8: #78716C;
+  }
+}
+:root[data-palette="grafito"][data-theme="dark"] {
+  --color-primary: #CBD5E1;
+  --color-primary-hover: #E2E8F0;
+  --color-primary-soft: rgba(203, 213, 225, 0.12);
+  --color-primary-strong: #1E293B;
+  --color-on-primary: #0B0D10;
+  --color-focus: #E2E8F0;
+  --color-accent: #FBBF24;
+  --color-bg: #0B0D10;
+  --color-surface: #15181C;
+  --color-surface-elevated: #1C2025;
+  --color-surface-secondary: #1C2025;
+  --color-border: #2A2F36;
+  --color-text: #F1F3F5;
+  --color-text-secondary: #B4BAC2;
+  --color-text-muted: #8F96A0;
+  --color-info: #CBD5E1;
+  --color-info-soft: rgba(203, 213, 225, 0.12);
+  --chart-5: #FBBF24;
+  --chart-6: #22D3EE;
+  --chart-7: #A78BFA;
+  --chart-8: #78716C;
+}

@@ -140,7 +140,7 @@ export function renderIncomeModule(container) {
 
     if (!incomes.length) {
       return renderEmptyState({
-        icon: '💵',
+        iconMarkup: 'wallet',
         title: hasAny ? 'Sin resultados' : 'Todavía no tienes ingresos registrados',
         message: hasAny ? 'Ajusta la búsqueda o el filtro de tipo.' : 'Agrega tu primer ingreso para comenzar a llevar el control.',
         actionLabel: hasAny ? undefined : '+ Agregar primer ingreso',

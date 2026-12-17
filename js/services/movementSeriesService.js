@@ -6,6 +6,7 @@
 
 import IncomeRepository from '../modules/income/income.repository.js';
 import ExpenseRepository from '../modules/expenses/expense.repository.js';
+import ExpensePaymentRepository from '../modules/expenses/expense-payment.repository.js';
 import { isRecurring, nextOccurrenceOnOrAfter } from './recurrenceService.js';
 import { parseISODate, toISODate } from '../core/dates.js';
 
@@ -33,7 +34,9 @@ function sameSchedule(original, fields) {
   const frequency = fields.frequency || 'once';
   if (frequency !== (original.frequency || 'once')) return false;
   if (frequency === 'custom' && Number(fields.intervalDays || 0) !== Number(original.customRule?.intervalDays || 0)) return false;
-  return Number(fields.dueDay || 0) === Number(original.dueDay || 0);
+  // Sin `dueDay` en los campos (formularios que no lo editan) se conserva el del original.
+  const dueDay = fields.dueDay === undefined ? original.dueDay : fields.dueDay;
+  return Number(dueDay || 0) === Number(original.dueDay || 0);
 }
 
 /** true si guardar `newFields` sobre `original` es un cambio de monto en un movimiento
@@ -52,8 +55,10 @@ export function isRecurringAmountChange(original, newFields) {
  *   cambió, la copia arranca en la primera ocurrencia de la serie original en o después de
  *   effectiveDate, para no desfasar el día (ej. semanal de lunes sigue siendo de lunes); si
  *   cambió, arranca exactamente en effectiveDate.
- * Los ExpensePayments existentes siguen apuntando al original (no se migran).
- * Devuelve { original, created } (created = null si solo se actualizó el original). */
+ * La fecha de término (newFields.endDate, si no la del original) se respeta: si la serie nueva
+ * empezaría después de ella, solo se cierra el original (no se crea copia); si cabe, la copia la
+ * hereda. Los ExpensePayments de ocurrencias >= inicio de la copia pasan a la copia.
+ * Devuelve { original, created } (created = null si no se creó serie nueva). */
 export function changeAmountFrom({ kind, id, newFields, effectiveDate }) {
   const repository = repositoryFor(kind);
   const original = repository.getById(id);
@@ -68,20 +73,29 @@ export function changeAmountFrom({ kind, id, newFields, effectiveDate }) {
 
   let startDate = effectiveDate;
   if (sameSchedule(original, newFields)) {
-    const next = nextOccurrenceOnOrAfter(original, parseISODate(effectiveDate));
+    // Sin la fecha de término: si la siguiente ocurrencia cae después de ella, se detecta abajo.
+    const next = nextOccurrenceOnOrAfter({ ...original, endDate: undefined }, parseISODate(effectiveDate));
     if (next) startDate = toISODate(next);
   }
 
   const dayBefore = parseISODate(startDate);
   dayBefore.setDate(dayBefore.getDate() - 1);
-  const closed = repository.update(id, { ...toRepositoryData(original), endDate: toISODate(dayBefore) });
+  let closeDate = toISODate(dayBefore);
+  const targetEnd = newFields.endDate || original.endDate || '';
+  if (targetEnd && startDate > targetEnd) {
+    // La serie nueva no tendría ocurrencias: solo se cierra el original (sin alargarlo).
+    if (targetEnd < closeDate) closeDate = targetEnd;
+    return { original: repository.update(id, { ...toRepositoryData(original), endDate: closeDate }), created: null };
+  }
+  const closed = repository.update(id, { ...toRepositoryData(original), endDate: closeDate });
 
   const base = toRepositoryData(original);
   const extra = {};
-  // Gasto mensual sin día fijo anclado al 29-31: la nueva serie podría arrancar en un mes corto
-  // (ej. 28 de febrero) y quedarse en ese día. Se fija dueDay al día original para conservarlo.
+  // Movimiento mensual (ingreso o gasto) sin día fijo anclado al 29-31: la nueva serie podría
+  // arrancar en un mes corto (ej. 28 de febrero) y quedarse en ese día. Se fija dueDay al día
+  // original para conservarlo.
   const originalDay = parseISODate(originalDate).getDate();
-  if (kind === 'expense' && newFields.frequency === 'monthly' && !newFields.dueDay && originalDay > 28) {
+  if (newFields.frequency === 'monthly' && !(newFields.dueDay ?? original.dueDay) && originalDay > 28) {
     extra.dueDay = originalDay;
   }
   const created = repository.create({
@@ -89,9 +103,9 @@ export function changeAmountFrom({ kind, id, newFields, effectiveDate }) {
     ...newFields,
     ...extra,
     date: startDate,
-    // Una fecha de fin anterior al nuevo inicio dejaría la serie vacía: se descarta.
-    endDate: newFields.endDate && newFields.endDate >= startDate ? newFields.endDate : '',
+    endDate: targetEnd,
   });
+  if (kind === 'expense') ExpensePaymentRepository.reassignFrom(id, created.id, startDate);
 
   return { original: closed, created };
 }

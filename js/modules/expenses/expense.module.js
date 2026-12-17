@@ -140,7 +140,7 @@ export function renderExpenseModule(container) {
 
     if (!expenses.length) {
       return renderEmptyState({
-        icon: '🧾',
+        iconMarkup: 'receipt',
         title: hasAny ? 'Sin resultados' : 'Todavía no tienes gastos registrados',
         message: hasAny ? 'Ajusta la búsqueda o el filtro de categoría.' : 'Agrega tu primer gasto para comenzar a llevar el control.',
         actionLabel: hasAny ? undefined : '+ Agregar primer gasto',

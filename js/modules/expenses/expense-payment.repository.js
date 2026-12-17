@@ -52,4 +52,17 @@ function removeByExpenseId(expenseId) {
   State.setCollection(COLLECTION, all().filter((p) => p.expenseId !== expenseId));
 }
 
-export default { all, find, isPaid, markPaid, markUnpaid, removeByExpenseId };
+// Al partir una serie (movementSeriesService): los pagos de ocurrencias en o después de
+// `fromDate` ('YYYY-MM-DD') pasan del gasto original al nuevo.
+function reassignFrom(fromExpenseId, toExpenseId, fromDate) {
+  let moved = 0;
+  const items = all().map((p) => {
+    if (p.expenseId !== fromExpenseId || String(p.occurrenceDate) < fromDate) return p;
+    moved += 1;
+    return { ...p, expenseId: toExpenseId };
+  });
+  if (moved) State.setCollection(COLLECTION, items);
+  return moved;
+}
+
+export default { all, find, isPaid, markPaid, markUnpaid, removeByExpenseId, reassignFrom };

@@ -378,8 +378,9 @@ export function shoppingProgress(list) {
 /**
  * Termina el mandado: cierra la lista y registra UN gasto (categoría `settings.mandadoCategoryId`)
  * por el total real. Sin categoría configurada → { needsCategory: true } sin cerrar. Si la lista
- * ya tiene gasto vinculado existente, no crea otro. Sin total real (> 0) y sin `amount` explícito
- * → { needsAmount: true, suggestedAmount } sin cerrar, para que la UI pida el total pagado.
+ * ya tiene gasto vinculado existente, no crea otro. Sin `amount` explícito y sin total real (> 0),
+ * o con algún producto comprado sin precio real (total parcial) → { needsAmount: true,
+ * suggestedAmount, partial, missingPrices } sin cerrar, para que la UI pida el total pagado.
  */
 export function finishShopping(listId, { amount = null } = {}) {
   const list = GroceryListRepository.getById(listId);
@@ -393,14 +394,24 @@ export function finishShopping(listId, { amount = null } = {}) {
   if (!categoryId) return { ok: false, needsCategory: true };
 
   const explicit = Number(amount);
-  const total = amount !== null && amount !== '' && Number.isFinite(explicit) && explicit > 0
-    ? roundMoney(explicit)
-    : listTotals(list).real;
-  if (!(total > 0)) {
-    const purchasedEffective = roundMoney(itemsForList(listId)
-      .filter((i) => i.purchased)
-      .reduce((sum, i) => sum + itemEffectiveSubtotal(i), 0));
-    return { ok: false, needsAmount: true, suggestedAmount: purchasedEffective || shoppingProgress(list).estimatedTotal };
+  const hasExplicit = amount !== null && amount !== '' && Number.isFinite(explicit) && explicit > 0;
+  const total = hasExplicit ? roundMoney(explicit) : listTotals(list).real;
+  // Algún producto COMPRADO sin precio real válido (> 0): el total real sería parcial. Se pide el
+  // total pagado sugiriendo el efectivo (real donde lo hay, estimado donde no) en vez de
+  // registrar un gasto incompleto.
+  const purchased = itemsForList(listId).filter((i) => i.purchased);
+  const missingPrices = purchased.filter((i) => !(Number(i.actualPrice) > 0)).length;
+  if (!hasExplicit && (!(total > 0) || missingPrices > 0)) {
+    const purchasedEffective = roundMoney(purchased.reduce((sum, i) => sum + roundMoney(
+      (Number(i.quantity) || 0) * (Number(i.actualPrice) > 0 ? Number(i.actualPrice) : (Number(i.estimatedPrice) || 0)),
+    ), 0));
+    return {
+      ok: false,
+      needsAmount: true,
+      suggestedAmount: purchasedEffective || shoppingProgress(list).estimatedTotal,
+      partial: total > 0 && missingPrices > 0,
+      missingPrices,
+    };
   }
 
   const expense = ExpenseRepository.create({

@@ -75,7 +75,7 @@ export function renderGroceryListModule(container) {
     if (!list) {
       root.appendChild(renderTitle());
       const empty = renderEmptyState({
-        icon: '🛒',
+        iconMarkup: 'cart',
         title: 'Todavía no tienes listas de mandado',
         message: 'Marca en tu catálogo lo que necesitas y la lista se arma sola.',
         actionLabel: 'Armar mandado',
@@ -261,7 +261,7 @@ export function renderGroceryListModule(container) {
 
     if (!items.length) {
       const empty = renderEmptyState({
-        icon: '🥕',
+        iconMarkup: 'box',
         title: 'Tu lista está vacía',
         message: 'Marca en el catálogo lo que necesitas comprar.',
         actionLabel: 'Agregar productos',
@@ -473,7 +473,7 @@ export function renderGroceryListModule(container) {
       return;
     }
     if (result.needsAmount) {
-      askPaidAmount(listId, result.suggestedAmount);
+      askPaidAmount(listId, result.suggestedAmount, result.partial ? result.missingPrices : 0);
       return;
     }
     if (!result.ok) return;
@@ -483,15 +483,19 @@ export function renderGroceryListModule(container) {
     render();
   }
 
-  // Sin precios reales capturados: se pide el total pagado (ticket) en vez de inventarlo.
-  function askPaidAmount(listId, suggested) {
+  // Sin precios reales capturados (o solo algunos): se pide el total pagado (ticket) en vez de
+  // inventarlo o registrar un total parcial.
+  function askPaidAmount(listId, suggested, missingPrices = 0) {
+    const question = missingPrices > 0
+      ? `${missingPrices} producto${missingPrices === 1 ? '' : 's'} comprado${missingPrices === 1 ? '' : 's'} no tiene${missingPrices === 1 ? '' : 'n'} precio real. ¿Cuánto pagaste en total?`
+      : 'No capturaste precios reales. ¿Cuánto pagaste en total?';
     const formId = `shop-paid-${Date.now()}`;
     const form = document.createElement('form');
     form.id = formId;
     form.className = 'form-grid';
     form.noValidate = true;
     form.innerHTML = `
-      <p class="text-muted">No capturaste precios reales. ¿Cuánto pagaste en total?</p>
+      <p class="text-muted">${escapeHtml(question)}</p>
       <div>
         <label for="${formId}-amount">Total pagado</label>
         <input type="number" inputmode="decimal" id="${formId}-amount" name="amount" min="0" step="0.01" value="${suggested > 0 ? suggested : ''}">

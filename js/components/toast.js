@@ -4,8 +4,9 @@ function ensureContainer() {
   if (!container) {
     container = document.createElement('div');
     container.className = 'toast-container';
+    container.setAttribute('role', 'status');
     container.setAttribute('aria-live', 'polite');
-    container.setAttribute('aria-atomic', 'true');
+    container.setAttribute('aria-atomic', 'false');
     document.body.appendChild(container);
   }
   return container;
@@ -16,6 +17,8 @@ function ensureContainer() {
 export function showToast(message, { type = 'success', duration, action } = {}) {
   const el = document.createElement('div');
   el.className = `toast toast--${type}${action ? ' toast--action' : ''}`;
+  // Los errores se anuncian de inmediato (assertive); el resto de forma educada vía el contenedor.
+  if (type === 'error') el.setAttribute('role', 'alert');
   const text = document.createElement('span');
   text.textContent = message;
   el.appendChild(text);
@@ -41,7 +44,26 @@ export function showToast(message, { type = 'success', duration, action } = {}) 
     el.appendChild(btn);
   }
 
+  // Duración mínima legible: ~60 ms por carácter, nunca menos de 3 s (6 s con acción).
+  const minimum = Math.max(action ? 6000 : 3000, Math.min(10000, 1500 + String(message).length * 60));
+  const total = Math.max(duration ?? 0, minimum);
+  let timer = null;
+  let hovering = false;
+  function schedule() {
+    clearTimeout(timer);
+    timer = setTimeout(() => { if (!hovering) close(); else schedule(); }, total);
+  }
+  // Con acción, el toast no desaparece mientras tenga hover o foco (alcanzable por teclado).
+  if (action) {
+    const pause = () => { hovering = true; clearTimeout(timer); };
+    const resume = () => { hovering = false; schedule(); };
+    el.addEventListener('mouseenter', pause);
+    el.addEventListener('mouseleave', resume);
+    el.addEventListener('focusin', pause);
+    el.addEventListener('focusout', resume);
+  }
+
   requestAnimationFrame(() => el.classList.add('toast--visible'));
-  setTimeout(close, duration ?? (action ? 5000 : 2200));
+  schedule();
   return { close };
 }

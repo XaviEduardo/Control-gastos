@@ -186,7 +186,7 @@ export function renderCalendarModule(container) {
 
     if (!dayData.incomes.length && !dayData.expenses.length) {
       card.appendChild(renderEmptyState({
-        icon: '📅',
+        iconMarkup: 'calendar',
         title: 'Sin movimientos este día',
         message: 'Agrega un ingreso o gasto para esta fecha con los botones de arriba.',
       }));

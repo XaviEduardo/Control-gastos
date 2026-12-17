@@ -1,0 +1,221 @@
+/* Estados de carga (T9): pantalla de arranque, barra de progreso de rutas, esqueletos, spinner
+   compartido y transición de cambio de tema. Solo se anima transform/opacity (o
+   background-position en el brillo de los esqueletos). La regla global de
+   prefers-reduced-motion (base.css) acorta todo; aquí además se quitan los bucles. */
+
+/* ---------- Spinner compartido (también lo usa .btn[aria-busy], ver base.css) ---------- */
+.spinner {
+  display: inline-block;
+  flex: none;
+  width: 1em;
+  height: 1em;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, currentColor 28%, transparent);
+  border-top-color: currentColor;
+  animation: cg-spin 0.75s linear infinite;
+}
+.spinner--lg { width: 28px; height: 28px; border-width: 3px; color: var(--color-primary); }
+@keyframes cg-spin { to { transform: rotate(360deg); } }
+
+/* ---------- Cambio de tema: transición de color solo mientras dura (theme.js) ---------- */
+html.theme-transition,
+html.theme-transition *,
+html.theme-transition *::before,
+html.theme-transition *::after {
+  transition: background-color 280ms ease, border-color 280ms ease, color 280ms ease, fill 280ms ease, stroke 280ms ease !important;
+}
+
+/* ---------- Pantalla de arranque ---------- */
+.boot-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-lg);
+  background:
+    radial-gradient(60% 45% at 20% 15%, color-mix(in srgb, var(--color-primary) 14%, transparent), transparent 70%),
+    radial-gradient(55% 40% at 85% 90%, color-mix(in srgb, var(--color-accent, var(--color-primary)) 12%, transparent), transparent 70%),
+    var(--color-bg);
+  color: var(--color-text);
+  transition: opacity 320ms ease, visibility 0s linear 0s;
+}
+.boot-splash[hidden] { display: none; }
+.boot-splash--out { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 320ms ease, visibility 0s linear 320ms; }
+
+.boot-splash__inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-md);
+  text-align: center;
+  animation: cg-rise 480ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.boot-splash__logo { width: 72px; height: 72px; }
+.boot-splash__logo-bg { fill: var(--color-primary); }
+.boot-splash__logo-stroke {
+  stroke: var(--color-on-primary);
+  stroke-width: 3.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: cg-draw 1.1s cubic-bezier(0.65, 0, 0.35, 1) 120ms forwards;
+}
+.boot-splash__logo-stroke--late { animation-delay: 620ms; }
+.boot-splash__logo-dot { fill: var(--color-on-primary); opacity: 0; animation: cg-fade-in 300ms ease 1.2s forwards; }
+.boot-splash__name { font-size: var(--font-size-lg); font-weight: var(--font-weight-bold); letter-spacing: -0.01em; }
+.boot-splash__bar {
+  position: relative;
+  width: 160px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--color-primary-soft);
+}
+.boot-splash__bar span {
+  position: absolute;
+  inset: 0;
+  width: 40%;
+  border-radius: inherit;
+  background: var(--color-primary);
+  animation: cg-indeterminate 1.4s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+}
+.boot-splash__message { font-size: var(--font-size-sm); color: var(--color-text-secondary); }
+.boot-splash__retry { display: none; }
+.boot-splash--error .boot-splash__bar { display: none; }
+.boot-splash--error .boot-splash__message { color: var(--color-text); font-weight: var(--font-weight-medium); }
+.boot-splash--error .boot-splash__retry { display: inline-flex; }
+
+@keyframes cg-draw { to { stroke-dashoffset: 0; } }
+@keyframes cg-fade-in { to { opacity: 1; } }
+@keyframes cg-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes cg-indeterminate {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(250%); }
+}
+
+/* ---------- Barra de progreso superior en cambios de ruta (js/components/route-progress.js) ----------
+   Aparece solo si la ruta tarda > 120 ms (animation-delay): las rutas instantáneas terminan antes
+   y la barra nunca llega a verse. Al ser opacity/transform, el compositor la sigue animando aunque
+   el hilo principal esté ocupado renderizando el módulo. */
+.route-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: calc(var(--z-toast) + 1);
+  height: 3px;
+  pointer-events: none;
+  opacity: 0;
+  transform-origin: 0 50%;
+  transform: scaleX(0);
+  background: linear-gradient(90deg, var(--color-primary), var(--color-accent, var(--color-primary)));
+}
+.route-progress--active {
+  animation:
+    cg-progress-show 1ms linear 120ms forwards,
+    cg-progress-grow 2.4s cubic-bezier(0.1, 0.6, 0.2, 1) 120ms forwards;
+}
+.route-progress--finish { animation: cg-progress-finish 380ms ease forwards; }
+@keyframes cg-progress-show { to { opacity: 1; } }
+@keyframes cg-progress-finish {
+  from { opacity: 1; transform: scaleX(0.85); }
+  55% { opacity: 1; transform: scaleX(1); }
+  to { opacity: 0; transform: scaleX(1); }
+}
+@keyframes cg-progress-grow { from { transform: scaleX(0.05); } to { transform: scaleX(0.85); } }
+
+/* ---------- Esqueletos (js/components/skeleton.js) ---------- */
+.skeleton {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-secondary);
+}
+.skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--color-surface) 70%, transparent), transparent);
+  animation: cg-shimmer 1.4s ease-in-out infinite;
+}
+.skeleton--text { height: 0.85em; margin: 0.35em 0; }
+.skeleton--text-sm { width: 40%; }
+.skeleton--text-lg { height: 1.4em; width: 60%; }
+.skeleton--amount { flex: none; width: 64px; }
+.skeleton-page__header { margin-bottom: var(--space-md); }
+
+/* Texto solo para lectores de pantalla (estado "Cargando…" de los esqueletos). */
+.visually-hidden {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+.skeleton--card {
+  min-height: 112px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  padding: var(--space-md);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+.skeleton--card .skeleton { background: var(--color-surface-secondary); }
+.skeleton--row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  min-height: 56px;
+  padding: var(--space-sm) var(--space-md);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+}
+.skeleton--avatar { flex: none; width: 36px; height: 36px; border-radius: var(--radius-pill); }
+.skeleton-stack { display: flex; flex-direction: column; gap: var(--space-sm); }
+.skeleton-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: var(--space-md); }
+.skeleton__grow { flex: 1; min-width: 0; }
+@keyframes cg-shimmer { to { transform: translateX(100%); } }
+
+/* Gráficas: mientras Chart.js no haya dibujado su primer cuadro, el contenedor muestra un
+   esqueleto; chart-theme.js añade .is-ready en el primer afterRender. */
+.chart-wrapper:has(> canvas):not(.is-ready) { border-radius: var(--radius-sm); }
+.chart-wrapper:has(> canvas):not(.is-ready)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background:
+    linear-gradient(90deg, transparent, color-mix(in srgb, var(--color-surface) 65%, transparent), transparent) 0 0 / 50% 100% no-repeat,
+    var(--color-surface-secondary);
+  animation: cg-shimmer-bg 1.4s ease-in-out infinite;
+}
+@keyframes cg-shimmer-bg {
+  from { background-position: -100% 0, 0 0; }
+  to { background-position: 200% 0, 0 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .boot-splash__bar span,
+  .skeleton::after,
+  .chart-wrapper::before,
+  .spinner { animation: none !important; }
+  .boot-splash__bar span { transform: none; width: 100%; opacity: 0.6; }
+  .boot-splash__logo-stroke { stroke-dashoffset: 0; }
+  .boot-splash__logo-dot { opacity: 1; }
+  .spinner { border-color: currentColor; border-right-color: transparent; }
+  html.theme-transition,
+  html.theme-transition *,
+  html.theme-transition *::before,
+  html.theme-transition *::after { transition: none !important; }
+}

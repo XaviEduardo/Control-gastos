@@ -153,7 +153,7 @@ export function renderGroceryProductsModule(container) {
 
     if (!products.length) {
       const empty = renderEmptyState({
-        icon: '🥕',
+        iconMarkup: 'box',
         title: hasAny ? 'Sin resultados' : 'Tu catálogo está vacío',
         message: hasAny
           ? 'Ajusta la búsqueda o el filtro de categoría.'

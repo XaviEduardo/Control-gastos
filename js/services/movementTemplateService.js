@@ -69,3 +69,38 @@ export function templateToMovementPayload(template, { currentAmount = '' } = {})
 
   return payload;
 }
+
+function usageTime(expense) {
+  const stamp = Date.parse(expense.createdAt || expense.date || '');
+  return Number.isNaN(stamp) ? 0 : stamp;
+}
+
+/** Captura rápida: categorías activas ordenadas por uso (más gastos primero; empate -> uso más
+ * reciente; luego orden original). Sin historial devuelve las primeras `limit` en su orden. */
+export function topExpenseCategories(expenses = [], categories = [], limit = 6) {
+  const stats = new Map(categories.map((category, index) => [category.id, { category, index, count: 0, last: 0 }]));
+  expenses.forEach((expense) => {
+    const entry = stats.get(expense.categoryId);
+    if (!entry) return;
+    entry.count += 1;
+    entry.last = Math.max(entry.last, usageTime(expense));
+  });
+  return [...stats.values()]
+    .sort((a, b) => (b.count - a.count) || (b.last - a.last) || (a.index - b.index))
+    .slice(0, limit)
+    .map((entry) => entry.category);
+}
+
+/** Id de la categoría del gasto más reciente (por createdAt/fecha; el último del arreglo gana
+ * empates) que siga existiendo entre `categories`; '' si no hay. */
+export function lastUsedCategoryId(expenses = [], categories = []) {
+  const valid = new Set(categories.map((category) => category.id));
+  let best = null;
+  let bestTime = -1;
+  expenses.forEach((expense) => {
+    if (!valid.has(expense.categoryId)) return;
+    const time = usageTime(expense);
+    if (time >= bestTime) { best = expense; bestTime = time; }
+  });
+  return best ? best.categoryId : '';
+}

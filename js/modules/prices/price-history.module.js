@@ -66,7 +66,7 @@ export function renderPriceHistoryModule(container) {
     const products = ProductRepository.list({ includeInactive: false });
     if (!products.length) {
       root.appendChild(renderEmptyState({
-        icon: '📈',
+        iconMarkup: 'history',
         title: 'Todavía no tienes productos en tu catálogo',
         message: 'Agrega productos desde Mandado > Productos para poder registrar precios.',
       }));
@@ -84,7 +84,7 @@ export function renderPriceHistoryModule(container) {
 
     if (!prices.length) {
       root.appendChild(renderEmptyState({
-        icon: '💲',
+        iconMarkup: 'tag',
         title: 'Sin precios registrados para este producto',
         message: 'Registra el primer precio con el botón de arriba.',
         actionLabel: '+ Registrar precio',

@@ -165,7 +165,7 @@ export function renderBudgetModule(container) {
     const categoryBudgets = BudgetRepository.list().filter((b) => b.scope === 'category');
     if (!categoryBudgets.length) {
       wrap.appendChild(renderEmptyState({
-        icon: '🎯',
+        iconMarkup: 'target',
         title: 'Sin presupuestos por categoría',
         message: 'Agrega un límite mensual para alguna categoría de gasto (ej. Renta, Internet).',
         actionLabel: '+ Agregar presupuesto de categoría',

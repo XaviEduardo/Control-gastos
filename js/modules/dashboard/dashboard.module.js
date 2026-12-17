@@ -303,7 +303,7 @@ export function renderDashboardModule(container) {
 
     if (!hasAnyData()) {
       root.appendChild(renderEmptyState({
-        icon: '👋',
+        iconMarkup: 'wallet',
         title: 'Todavía no tienes movimientos registrados',
         message: 'Agrega tu primer ingreso o gasto para ver aquí tu panorama financiero.',
       }));

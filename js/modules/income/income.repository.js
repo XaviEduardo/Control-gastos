@@ -11,7 +11,16 @@ function getById(id) {
   return list().find((item) => item.id === id);
 }
 
-function buildFields(data) {
+// `dueDay` (opcional, 1-31): día fijo de un ingreso mensual (recurrenceService.addMonthly). Lo
+// fija movementSeriesService al partir una serie anclada al 29-31. Los formularios de ingreso no
+// lo editan: si no viene en `data`, se conserva el existente mientras la fecha no cambie.
+function resolveDueDay(data, existing) {
+  if (data.dueDay !== undefined) return data.dueDay ? Number(data.dueDay) : undefined;
+  if (existing?.dueDay && String(existing.date).slice(0, 10) === String(data.date).slice(0, 10)) return existing.dueDay;
+  return undefined;
+}
+
+function buildFields(data, existing = null) {
   return {
     description: data.description.trim(),
     incomeTypeId: data.incomeTypeId,
@@ -19,6 +28,7 @@ function buildFields(data) {
     date: data.date,
     frequency: data.frequency || 'once',
     customRule: data.frequency === 'custom' ? { intervalDays: Number(data.intervalDays) || 30 } : undefined,
+    dueDay: resolveDueDay(data, existing),
     // Último día (inclusive) de una serie recurrente; sin sentido para 'once'.
     endDate: data.endDate && (data.frequency || 'once') !== 'once' ? data.endDate : undefined,
     notes: (data.notes || '').trim(),
@@ -35,7 +45,7 @@ function create(data) {
 function update(id, data) {
   const now = new Date().toISOString();
   const items = list().map((item) => (item.id === id
-    ? { ...item, ...buildFields(data), updatedAt: now }
+    ? { ...item, ...buildFields(data, item), updatedAt: now }
     : item));
   State.setCollection(COLLECTION, items);
   return getById(id);

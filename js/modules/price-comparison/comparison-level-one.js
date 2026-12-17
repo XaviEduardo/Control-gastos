@@ -29,7 +29,7 @@ export function renderLevelOne(state, onChange) {
   const products = ProductRepository.list({ includeInactive: false });
   if (!products.length) {
     card.appendChild(renderEmptyState({
-      icon: '🥕',
+      iconMarkup: 'scale',
       title: 'Sin productos en tu catálogo',
       message: 'Agrega productos desde Mandado > Productos.',
     }));
@@ -52,7 +52,7 @@ export function renderLevelOne(state, onChange) {
   const groups = compareProductAcrossStores(state.selectedProductId);
   if (!groups.length) {
     card.appendChild(renderEmptyState({
-      icon: '💲',
+      iconMarkup: 'tag',
       title: 'Sin precios registrados para este producto',
       message: 'Registra precios para comenzar a comparar tiendas.',
       actionLabel: '+ Registrar precio',

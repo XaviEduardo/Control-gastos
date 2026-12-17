@@ -1,7 +1,7 @@
 import StorageService from './core/storage.js';
 import State from './core/state.js';
 import { on } from './core/events.js';
-import { registerRoute, initRouter } from './core/router.js';
+import { registerRoute, initRouter, rerenderCurrentRoute } from './core/router.js';
 import { formatDateShort } from './core/dates.js';
 import { renderEmptyState } from './components/empty-state.js';
 import { iconMarkup } from './components/icons.js';
@@ -29,6 +29,8 @@ import { onAuthStateChange } from './core/auth.js';
 import { openSyncConflictDialog, showSyncNotice } from './components/sync-conflict-dialog.js';
 import { showToast } from './components/toast.js';
 import { applyTheme } from './core/theme.js';
+import { hideBootSplash, failBootSplash } from './core/boot-splash.js';
+import { renderSkeletonPage } from './components/skeleton.js';
 import { openMovementForm } from './modules/shared/movement-form.js';
 
 // Fuente única de verdad para título+icono de cada ruta (V2-8: antes existía también un
@@ -85,7 +87,7 @@ const MOBILE_NAV_ITEMS = [
 function renderPlaceholder(meta) {
   return (container) => {
     container.appendChild(renderEmptyState({
-      icon: '📋',
+      iconMarkup: 'receipt',
       title: meta.title,
       message: meta.description,
     }));
@@ -243,6 +245,8 @@ function updateLastSavedLabel() {
     label.textContent = sync.dirty ? 'Sin conexión · guardado en este dispositivo' : 'Sin conexión';
   } else if (sync.state === 'auth') {
     label.textContent = 'Sesión terminada · guardado local';
+  } else if (sync.state === 'stale') {
+    label.textContent = 'Pestaña desactualizada · recarga';
   } else if (sync.state === 'error') {
     label.textContent = lastUpdated ? `Guardado local · pendiente de nube` : 'Pendiente de nube';
   } else {
@@ -271,6 +275,15 @@ function showSessionEndedNotice() {
   });
 }
 
+function showStaleTabNotice() {
+  showSyncNotice({
+    id: 'syncStaleNotice',
+    message: 'Esta pestaña está desactualizada — recarga.',
+    actionText: 'Recargar',
+    dismissible: false,
+  });
+}
+
 function setupSyncUi() {
   const label = document.getElementById('lastSavedLabel');
   const openIfConflict = () => {
@@ -294,6 +307,8 @@ function setupSyncUi() {
         : 'Hay cambios nuevos de otro dispositivo — recarga para verlos.',
     });
   });
+  // Otra pestaña escribió los datos de este usuario: esta pestaña ya no guarda (ver storage.js).
+  on('sync:stale', showStaleTabNotice);
   on('storage:local-error', () => {
     showToast('No se pudo guardar en este dispositivo (almacenamiento lleno o bloqueado). Exporta un respaldo desde Configuración.', { type: 'error', duration: 6000 });
   });
@@ -308,6 +323,7 @@ function setupSyncUi() {
   const initial = StorageService.getSyncStatus();
   if (initial.state === 'conflict') openSyncConflictDialog();
   else if (initial.state === 'auth') showSessionEndedNotice();
+  else if (initial.state === 'stale') showStaleTabNotice();
   else if (initial.state === 'offline') {
     showToast('Sin conexión: trabajas con los datos guardados en este dispositivo.', { type: 'error' });
   }
@@ -353,19 +369,27 @@ function setupQuickAdd() {
   fab.innerHTML = iconMarkup('plus', { size: 24 });
   fab.classList.remove('hidden');
   fab.addEventListener('click', () => {
-    openMovementForm({ type: 'expense', onSaved: () => {} });
+    openMovementForm({ type: 'expense', quick: true, onSaved: () => {} });
   });
 }
 
 async function bootstrap() {
   // Fase 1 Supabase (ver docs/decisions.md): no se monta nada de la app hasta que exista una
   // sesión — waitForSession() muestra el login (#authScreen) y resuelve apenas el usuario
-  // entra o crea cuenta, revelando #appShell recién en ese momento.
+  // entra o crea cuenta, revelando #appShell recién en ese momento. #bootSplash (index.html)
+  // cubre la espera inicial; auth-gate la oculta al mostrar el login.
   const session = await waitForSession(
     document.getElementById('authScreen'),
     document.getElementById('appShell'),
   );
   StorageService.setUserId(session.user.id);
+
+  // T9: la navegación no depende de los datos — se arma ya y, mientras State.init trae el
+  // documento (red real tras iniciar sesión), el contenido muestra esqueletos en vez de vacío.
+  const content = document.getElementById('appContent');
+  buildSidebarNav();
+  buildMobileNav();
+  content.replaceChildren(renderSkeletonPage());
 
   await State.init(buildSeed);
   setCurrency(State.getSettings().currency || 'MXN');
@@ -374,6 +398,11 @@ async function bootstrap() {
   on('route:change', updatePageHeader);
   on('change', updateLastSavedLabel);
   on('sync:status', updateLastSavedLabel);
+  // Las gráficas leen los tokens de color al crearse: si cambia el tema (o el modo del sistema)
+  // con una ruta con gráficas montada, se vuelve a montar para recrearlas con la paleta nueva.
+  on('theme:change', () => {
+    if (content.querySelector('canvas')) rerenderCurrentRoute();
+  });
   // No bloquea nada (ver storage.js#writeRaw): solo avisa si una escritura no llegó a la nube,
   // para que el usuario sepa que ese cambio por ahora solo vive en este dispositivo.
   on('sync:error', () => {
@@ -384,14 +413,19 @@ async function bootstrap() {
   });
   setupSyncUi();
 
-  buildSidebarNav();
-  buildMobileNav();
   registerRoutes();
   setupSidebarToggle();
   setupQuickAdd();
-  initRouter(document.getElementById('appContent'), '/dashboard');
+  initRouter(content, '/dashboard');
 
   updateLastSavedLabel();
+  hideBootSplash();
 }
 
-document.addEventListener('DOMContentLoaded', bootstrap);
+document.addEventListener('DOMContentLoaded', () => {
+  bootstrap().catch((error) => {
+    // Nunca dejar la pantalla de carga (o los esqueletos) pegados sin salida.
+    console.error('No se pudo iniciar la app', error);
+    failBootSplash('No se pudo cargar.');
+  });
+});

@@ -4,150 +4,7 @@
   min-height: 100vh;
 }
 
-/* Pantalla de login (T5) — se muestra en vez de .app-shell mientras no haya sesión, ver
-   core/auth-gate.js. Móvil primero: una columna con scroll propio (el teclado no tapa el
-   botón); >=1024px: panel de marca a la izquierda + tarjeta a la derecha. */
-.auth-screen {
-  --auth-link: var(--color-primary);
-  --auth-error-text: #B42318;
-  --auth-ok: #0F7A4B;
-  min-height: 100vh;
-  min-height: 100dvh;
-  height: 100dvh;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-  display: flex;
-  background: var(--color-surface-secondary);
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .auth-screen { --auth-link: var(--color-primary-hover); --auth-error-text: #FCA5A5; --auth-ok: var(--color-success); }
-}
-:root[data-theme="dark"] .auth-screen { --auth-link: var(--color-primary-hover); --auth-error-text: #FCA5A5; --auth-ok: var(--color-success); }
-
-.auth-screen__layout {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-lg);
-  width: 100%;
-  margin: auto;
-  padding: max(var(--space-lg), env(safe-area-inset-top)) var(--space-md) max(var(--space-lg), env(safe-area-inset-bottom));
-}
-
-.auth-screen__aside { width: 100%; max-width: 420px; text-align: center; }
-.auth-screen__brand {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-xs);
-}
-.auth-screen__logo {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 48px;
-  height: 48px;
-  margin-bottom: var(--space-xs);
-  border-radius: var(--radius-md);
-  background: var(--color-primary);
-  color: var(--color-on-primary);
-}
-.auth-screen__name {
-  margin: 0;
-  font-size: var(--font-size-xl);
-  font-weight: var(--font-weight-bold);
-  line-height: var(--line-height-tight);
-  color: var(--color-text);
-}
-.auth-screen__tagline { margin: 0; font-size: var(--font-size-sm); color: var(--color-text-secondary); }
-.auth-screen__benefits { display: none; }
-
-.auth-screen__main { width: 100%; max-width: 420px; }
-.auth-screen__card { width: 100%; padding: var(--space-lg); }
-.auth-screen__card .card-title { font-size: var(--font-size-xl); }
-.auth-screen__card .input-group__input { min-height: var(--control-height-lg); }
-.auth-screen__card .input-group__toggle { width: 40px; height: 40px; }
-.auth-screen__card .btn { margin-top: var(--space-xs); }
-
-.auth-lead { font-size: var(--font-size-sm); }
-.auth-screen__links { margin: var(--space-md) 0 0; text-align: center; }
-.auth-screen__links a,
-.auth-screen__card a {
-  display: inline-block;
-  padding: var(--space-xs) 0;
-  color: var(--auth-link);
-  font-weight: var(--font-weight-medium);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-.auth-screen__card a:hover { text-decoration-thickness: 2px; }
-.auth-screen__note { margin: var(--space-md) 0 0; text-align: center; font-size: var(--font-size-xs); color: var(--color-text-secondary); }
-
-.auth-error {
-  margin: 0;
-  padding: var(--space-sm) var(--space-md);
-  border-radius: var(--radius-sm);
-  border-left: 3px solid var(--color-danger);
-  background: var(--color-danger-soft);
-  color: var(--auth-error-text);
-  font-size: var(--font-size-sm);
-}
-.auth-hint { margin: 4px 0 0; font-size: var(--font-size-xs); color: var(--color-text-secondary); }
-.auth-hint--warn { color: var(--color-text); font-weight: var(--font-weight-medium); }
-.auth-hint--ok { color: var(--auth-ok); }
-
-@media (min-width: 1024px) {
-  .auth-screen__layout {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 0;
-    padding: 0;
-    min-height: 100%;
-    align-items: stretch;
-  }
-  .auth-screen__aside {
-    max-width: none;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    gap: var(--space-xl);
-    padding: var(--space-2xl) clamp(var(--space-xl), 6vw, 96px);
-    text-align: left;
-    background: var(--color-primary-strong);
-    color: #ffffff;
-  }
-  .auth-screen__brand { align-items: flex-start; }
-  .auth-screen__logo { width: 56px; height: 56px; background: rgba(255, 255, 255, 0.14); }
-  .auth-screen__name { font-size: var(--font-size-display); color: #ffffff; }
-  .auth-screen__tagline { font-size: var(--font-size-lg); color: rgba(255, 255, 255, 0.85); }
-  .auth-screen__benefits {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-md);
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  .auth-screen__benefits li { display: flex; align-items: center; gap: var(--space-md); font-size: var(--font-size-md); }
-  .auth-screen__benefit-icon {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 36px;
-    height: 36px;
-    border-radius: var(--radius-pill);
-    background: rgba(255, 255, 255, 0.14);
-  }
-  .auth-screen__main {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    max-width: none;
-    padding: var(--space-xl);
-  }
-  .auth-screen__card { max-width: 420px; }
-}
+/* Pantalla de login: estilos en css/auth.css (T9, identidad propia). */
 
 /* Campo con icono a la izquierda (y, en contraseña, un botón mostrar/ocultar a la derecha) —
    patrón nuevo solo para esta pantalla; el resto de la app usa inputs simples sin icono. */
@@ -274,6 +131,8 @@
 .app-header__title { font-size: var(--font-size-xl); font-weight: 700; }
 .app-header__saved { font-size: var(--font-size-sm); color: var(--color-text-muted); }
 
+.app-content:focus { outline: none; }
+
 .app-content {
   flex: 1;
   width: 100%;
@@ -385,7 +244,7 @@
   border-radius: 50%;
   border: none;
   background: var(--color-primary);
-  color: #fff;
+  color: var(--color-on-primary);
   box-shadow: var(--shadow-md);
   display: flex;
   align-items: center;

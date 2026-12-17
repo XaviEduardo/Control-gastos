@@ -19,17 +19,36 @@
   /* ---------- Text ---------- */
   --color-text: #15161F;
   --color-text-secondary: #4B4F63;
-  --color-text-muted: #7A7E93;
+  /* T9: #7A7E93 → #666A80 (antes ~4.1:1 sobre blanco; ahora ≥ 4.5:1, AA). */
+  --color-text-muted: #666A80;
 
-  /* ---------- Semantic (par sólido + suave: sólido = texto/ícono, suave = fondo) ---------- */
-  --color-success: #17A567;
-  --color-success-soft: #E6F7EE;
-  --color-warning: #C98A1E;
+  /* Acento secundario de la paleta (ilustraciones del login, auroras, series de gráficas). */
+  --color-accent: #0891B2;
+
+  /* ---------- Semantic (par sólido + suave: sólido = texto/ícono, suave = fondo) ----------
+     T9: tonos más profundos para que el texto semántico (montos, deltas, errores) y los
+     toasts de éxito/error cumplan AA (≥ 4.5:1) sobre superficie y con texto --color-on-primary.
+     Comunes a todas las paletas (ver css/themes.css). */
+  --color-success: #15803D;
+  --color-success-soft: #E7F6EC;
+  --color-warning: #A16207;
   --color-warning-soft: #FBF0DD;
-  --color-danger: #DC4949;
+  --color-danger: #C62828;
   --color-danger-soft: #FBEAEA;
   --color-info: #4F46E5;
   --color-info-soft: #EEF2FF;
+
+  /* ---------- Gráficas (Chart.js, ver js/core/chart-theme.js) ----------
+     1–4 conservan el significado que ya usan los módulos (índice 1 = ingresos, 3 = gastos);
+     5–8 los define cada paleta. Todas ≥ 3:1 sobre --color-surface. */
+  --chart-1: var(--color-primary);
+  --chart-2: var(--color-success);
+  --chart-3: var(--color-warning);
+  --chart-4: var(--color-danger);
+  --chart-5: #0891B2;
+  --chart-6: #9333EA;
+  --chart-7: #EA580C;
+  --chart-8: #64748B;
 
   /* ---------- Sidebar — ahora parte de la familia "surface" (claro), no un namespace oscuro
      aparte (antes #14213d). Mismo look que el resto de la app, con el primary como acento. ---------- */
@@ -108,12 +127,16 @@
    distinto de "light"); el segundo aplica cuando el usuario elige "Oscuro" a mano en
    Configuración (ver js/core/theme.js), sin importar la preferencia del sistema. Si se ajusta
    un valor aquí, hay que replicarlo en ambos bloques — quedan uno junto al otro para que sea
-   fácil no olvidarlo. Solo tokens de color: spacing/radius/tipografía/sombras no cambian. */
+   fácil no olvidarlo. Solo tokens de color: spacing/radius/tipografía/sombras no cambian.
+   T9 (AA): en oscuro el botón primario usa un índigo claro con texto oscuro
+   (--color-on-primary) — el anterior #6366F1 con texto blanco quedaba en ~4.4:1 y el mismo
+   token como texto/enlace sobre superficie oscura también quedaba corto. Otras paletas en
+   css/themes.css siguen el mismo patrón. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --color-primary: #6366F1;
-    --color-primary-hover: #818CF8;
-    --color-primary-soft: rgba(99, 102, 241, 0.18);
+    --color-primary: #818CF8;
+    --color-primary-hover: #A5B4FC;
+    --color-primary-soft: rgba(129, 140, 248, 0.14);
     --color-primary-strong: #312C85;
 
     --color-bg: #0F1016;
@@ -121,28 +144,34 @@
     --color-surface-elevated: #20222D;
     --color-surface-secondary: #20222D;
     --color-border: #2B2E3B;
-    --color-on-primary: #ffffff;
-    --color-focus: #818CF8;
+    --color-on-primary: #0F1016;
+    --color-focus: #A5B4FC;
+    --color-accent: #22D3EE;
 
     --color-text: #F1F2F8;
     --color-text-secondary: #B6B9CC;
-    --color-text-muted: #80839A;
+    --color-text-muted: #9296AD;
 
     --color-success: #34D399;
     --color-success-soft: rgba(52, 211, 153, 0.16);
     --color-warning: #F2B84B;
     --color-warning-soft: rgba(242, 184, 75, 0.16);
-    --color-danger: #F2555C;
-    --color-danger-soft: rgba(242, 85, 92, 0.16);
-    --color-info: #6366F1;
-    --color-info-soft: rgba(99, 102, 241, 0.18);
+    --color-danger: #F87171;
+    --color-danger-soft: rgba(248, 113, 113, 0.16);
+    --color-info: #818CF8;
+    --color-info-soft: rgba(129, 140, 248, 0.14);
+
+    --chart-5: #22D3EE;
+    --chart-6: #C084FC;
+    --chart-7: #FB923C;
+    --chart-8: #94A3B8;
   }
 }
 
 :root[data-theme="dark"] {
-  --color-primary: #6366F1;
-  --color-primary-hover: #818CF8;
-  --color-primary-soft: rgba(99, 102, 241, 0.18);
+  --color-primary: #818CF8;
+  --color-primary-hover: #A5B4FC;
+  --color-primary-soft: rgba(129, 140, 248, 0.14);
   --color-primary-strong: #312C85;
 
   --color-bg: #0F1016;
@@ -150,19 +179,25 @@
   --color-surface-elevated: #20222D;
   --color-surface-secondary: #20222D;
   --color-border: #2B2E3B;
-  --color-on-primary: #ffffff;
-  --color-focus: #818CF8;
+  --color-on-primary: #0F1016;
+  --color-focus: #A5B4FC;
+  --color-accent: #22D3EE;
 
   --color-text: #F1F2F8;
   --color-text-secondary: #B6B9CC;
-  --color-text-muted: #80839A;
+  --color-text-muted: #9296AD;
 
   --color-success: #34D399;
   --color-success-soft: rgba(52, 211, 153, 0.16);
   --color-warning: #F2B84B;
   --color-warning-soft: rgba(242, 184, 75, 0.16);
-  --color-danger: #F2555C;
-  --color-danger-soft: rgba(242, 85, 92, 0.16);
-  --color-info: #6366F1;
-  --color-info-soft: rgba(99, 102, 241, 0.18);
+  --color-danger: #F87171;
+  --color-danger-soft: rgba(248, 113, 113, 0.16);
+  --color-info: #818CF8;
+  --color-info-soft: rgba(129, 140, 248, 0.14);
+
+  --chart-5: #22D3EE;
+  --chart-6: #C084FC;
+  --chart-7: #FB923C;
+  --chart-8: #94A3B8;
 }

@@ -98,7 +98,7 @@ export function renderStoresModule(container) {
 
     if (!chains.length) {
       return renderEmptyState({
-        icon: '🏬',
+        iconMarkup: 'store',
         title: hasAny ? 'Sin resultados' : 'Todavía no tienes tiendas registradas',
         message: hasAny ? 'Ajusta la búsqueda.' : 'Agrega las cadenas donde sueles comprar (Walmart, Soriana, Smart, etc.) y sus sucursales.',
         actionLabel: hasAny ? undefined : '+ Agregar primera cadena',

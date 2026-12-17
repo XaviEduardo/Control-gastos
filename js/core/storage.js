@@ -110,8 +110,13 @@ function writeLocalJson(json) {
 }
 
 function writeLocalCache(document) {
+  knownCacheStamp = document?.lastUpdated ?? null;
   return writeLocalJson(JSON.stringify(document));
 }
+
+// `lastUpdated` del documento que ESTA pestaña escribió/leyó por última vez en la caché
+// (undefined = todavía no se conoce). Permite detectar que otra pestaña escribió después.
+let knownCacheStamp;
 
 function removeLocalCache() {
   try {
@@ -174,6 +179,8 @@ function readMeta() {
 
 function persistMeta(partial) {
   meta = { ...meta, ...partial };
+  // Pestaña desactualizada: los metadatos guardados son de otra pestaña; no se pisan.
+  if (stale) return true;
   try {
     localStorage.setItem(metaStorageKey(), JSON.stringify(meta));
     return true;
@@ -199,12 +206,35 @@ function removeMetaAndConflictCopies(userId) {
   }
 }
 
+// Conserva solo las `keep` copias de conflicto más recientes del usuario (la clave termina en
+// el timestamp de creación). `keepKey` nunca se borra.
+const MAX_CONFLICT_COPIES = 2;
+function pruneConflictCopies(keepKey, userId = currentUserId, keep = MAX_CONFLICT_COPIES) {
+  try {
+    const prefix = conflictKeyPrefix(userId);
+    const keys = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith(prefix)) keys.push(key);
+    }
+    const stamp = (key) => Number(key.slice(prefix.length)) || 0;
+    keys.sort((a, b) => stamp(b) - stamp(a));
+    const kept = new Set(keepKey ? [keepKey] : []);
+    keys.forEach((key) => { if (kept.size < keep) kept.add(key); });
+    keys.forEach((key) => { if (!kept.has(key)) localStorage.removeItem(key); });
+  } catch (error) {
+    console.error('StorageService: no se pudieron depurar las copias de conflicto', error);
+  }
+}
+
 function saveConflictCopy(key, source, document, updatedAt) {
   if (!key || !document) return false;
   try {
+    const isNew = localStorage.getItem(key) === null;
     localStorage.setItem(key, JSON.stringify({
       source, savedAt: new Date().toISOString(), updatedAt: updatedAt || null, doc: document,
     }));
+    if (isNew) pruneConflictCopies(key);
     return true;
   } catch (error) {
     console.error('StorageService: no se pudo guardar la copia de conflicto', error);
@@ -313,6 +343,12 @@ let authLost = false;
 // Tras elegir "usar la nube" o restablecer datos, la app está a punto de recargarse con un estado
 // en memoria ya obsoleto: cualquier escritura en ese intervalo se ignora (ni local ni nube).
 let frozen = false;
+// Otra pestaña del mismo navegador escribió la caché/meta de este usuario: el documento en
+// memoria de ESTA pestaña está desactualizado. Deja de escribir caché/meta y de subir (pisaría
+// los cambios de la otra pestaña sin conflicto); los cambios hechos aquí se guardan en una copia
+// de conflicto y la UI pide recargar (aviso no descartable).
+let stale = false;
+let staleCopyKey = null;
 let lastNotifiedError = null;
 
 function setSyncStatus(partial) {
@@ -444,7 +480,40 @@ let debounceTimer = null;
 let pendingJson = null; // documento más reciente todavía no encolado
 
 function canUpload() {
-  return Boolean(currentUserId) && !conflict && !authLost && !frozen;
+  return Boolean(currentUserId) && !conflict && !authLost && !frozen && !stale;
+}
+
+function saveStaleCopy(document) {
+  if (!document) return;
+  staleCopyKey = staleCopyKey || `${conflictKeyPrefix()}${Date.now()}`;
+  saveConflictCopy(staleCopyKey, 'pestaña', document, document.lastUpdated);
+}
+
+function markStale() {
+  if (stale || frozen) return;
+  const hadLocalChanges = pendingCount() > 0 || Boolean(meta.dirty);
+  stopUploads();
+  stale = true;
+  if (hadLocalChanges) saveStaleCopy(doc);
+  setSyncStatus({ state: 'stale', pending: 0, lastError: null });
+  emit('sync:stale', { source: 'tab' });
+}
+
+// Defensa en profundidad (por si el evento `storage` no llegó): la caché guardada es MÁS NUEVA
+// que la última que esta pestaña leyó/escribió y la meta guardada tiene cambios sin subir → otra
+// pestaña escribió cambios que solo viven aquí; sobrescribirlos los perdería sin conflicto.
+function cacheChangedElsewhere() {
+  if (knownCacheStamp === undefined) return false;
+  try {
+    const stored = readLocalCache();
+    const storedStamp = stored?.lastUpdated;
+    if (!storedStamp || storedStamp === knownCacheStamp) return false;
+    if (knownCacheStamp && storedStamp < knownCacheStamp) return false;
+    const storedMeta = JSON.parse(localStorage.getItem(metaStorageKey()) || 'null');
+    return Boolean(storedMeta?.dirty);
+  } catch {
+    return false;
+  }
 }
 
 function pendingCount() {
@@ -458,6 +527,7 @@ function stopUploads() {
 }
 
 function settleQueue(error) {
+  if (stale) { setSyncStatus({ state: 'stale', pending: 0 }); return; }
   if (conflict) { setSyncStatus({ state: 'conflict', pending: 0 }); return; }
   if (authLost) { setSyncStatus({ state: 'auth', pending: 0 }); return; }
   if (error) {
@@ -550,6 +620,11 @@ function deleteRemote() {
 // instantánea es la que se sube, así un reset que reasigna `doc` no altera una subida pendiente.
 function writeRaw(document) {
   if (frozen) return true;
+  if (!stale && cacheChangedElsewhere()) markStale();
+  if (stale) {
+    saveStaleCopy(document);
+    return true;
+  }
   let json;
   try {
     json = JSON.stringify(document);
@@ -557,6 +632,7 @@ function writeRaw(document) {
     console.error('StorageService: no se pudo serializar el documento', error);
     return false;
   }
+  knownCacheStamp = document?.lastUpdated ?? null;
   const ok = writeLocalJson(json);
   persistMeta({ dirty: true, seedOnly: false });
   if (canUpload()) {
@@ -610,11 +686,12 @@ function installLifecycleHandlers() {
   });
   window.addEventListener('pagehide', () => { flushPending(); });
   window.addEventListener('online', onResume);
-  // Otra pestaña del mismo navegador cambió la caché o los metadatos de este usuario.
+  // Otra pestaña del mismo navegador cambió la caché o los metadatos de este usuario: el
+  // documento en memoria de esta pestaña quedó viejo → deja de escribir y pide recargar.
   window.addEventListener('storage', (event) => {
     if (!currentUserId) return;
     if (event.key === scopedStorageKey() || event.key === metaStorageKey()) {
-      emit('sync:remote-changed', { source: 'tab' });
+      markStale();
     }
   });
 }
@@ -945,6 +1022,8 @@ const StorageService = {
       lastNotifiedError = null;
       setSyncStatus({ state: 'synced', pending: 0, lastSyncedAt: new Date().toISOString(), lastError: null });
     }
+    // La caché quedó igual al documento cargado (o es la caché leída tal cual).
+    knownCacheStamp = doc?.lastUpdated ?? null;
     installLifecycleHandlers();
     return doc;
   },
@@ -1008,12 +1087,9 @@ const StorageService = {
   async clear() {
     const userId = currentUserId;
     // Cualquier subida pendiente se descarta (no se "vacía" antes): el documento va a borrarse.
+    // Lo local (caché, meta, documento en memoria) se borra SOLO si el borrado remoto tuvo éxito;
+    // si falla, todo queda intacto (y `dirty` permite reintentar la subida pendiente).
     stopUploads();
-    conflict = null;
-    doc = emptyDocument();
-    removeLocalCache();
-    removeMetaAndConflictCopies(userId);
-    meta = defaultMeta();
     // BUG real corregido (ver docs/decisions.md): subir un documento VACÍO a la nube hacía que
     // el próximo load() lo encontrara como "ya hay datos, son 0 de todo" en vez de "no hay
     // nada" — eso impedía que init() volviera a sembrar los datos de ejemplo tras un reset,
@@ -1024,17 +1100,19 @@ const StorageService = {
     // sobrescrito por una subida que ya estaba en curso.
     try {
       await deleteRemote();
-      frozen = true; // la UI recarga enseguida para volver a sembrar
-      return true;
     } catch (error) {
       console.error('StorageService: no se pudieron eliminar los datos remotos', error);
       return false;
-    } finally {
-      // settleQueue pudo re-crear los metadatos al terminar la cola: se eliminan de nuevo para
-      // que el próximo load() trate esta instalación como nueva (sin base ni cambios).
-      removeMetaAndConflictCopies(userId);
-      meta = defaultMeta();
     }
+    frozen = true; // la UI recarga enseguida para volver a sembrar
+    conflict = null;
+    doc = emptyDocument();
+    removeLocalCache();
+    // Tras settleQueue (que pudo re-crear la meta): el próximo load() trata esta instalación
+    // como nueva (sin base ni cambios).
+    removeMetaAndConflictCopies(userId);
+    meta = defaultMeta();
+    return true;
   },
 
   exportData() {

@@ -109,7 +109,7 @@ export function renderMovementsModule(container) {
 
     if (!items.length) {
       wrap.appendChild(renderEmptyState({
-        icon: '💳',
+        iconMarkup: 'receipt',
         title: hasAny ? 'Sin resultados' : 'Todavía no tienes movimientos registrados',
         message: hasAny ? 'Ajusta el filtro para ver otros movimientos.' : 'Agrega un ingreso o gasto con los botones de arriba.',
       }));

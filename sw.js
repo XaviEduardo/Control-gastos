@@ -3,7 +3,7 @@
 // se dejan pasar intactas sin pasar por 'respondWith' en absoluto — esta app sincroniza datos
 // reales en vivo con Supabase, así que esas peticiones NUNCA deben servirse desde caché.
 
-const CACHE_NAME = 'control-gastos-shell-v10';
+const CACHE_NAME = 'control-gastos-shell-v13';
 
 const APP_SHELL = [
   './',
@@ -17,12 +17,16 @@ const APP_SHELL = [
   './js/vendor/chart.umd.min.js',
   './js/vendor/supabase.umd.js',
   './js/sw-register.js',
+  './js/theme-boot.js',
   './css/variables.css',
+  './css/themes.css',
   './css/base.css',
   './css/layout.css',
   './css/components.css',
   './css/utilities.css',
   './css/responsive.css',
+  './css/auth.css',
+  './css/loading.css',
   './js/app.js',
   './js/core/dates.js',
   './js/core/events.js',
@@ -34,9 +38,11 @@ const APP_SHELL = [
   './js/core/storage.js',
   './js/core/auth.js',
   './js/core/auth-gate.js',
+  './js/core/auth-url.js',
   './js/core/supabaseClient.js',
   './js/core/theme.js',
   './js/core/chart-theme.js',
+  './js/core/boot-splash.js',
   './js/data/seed.js',
   './js/components/action-menu.js',
   './js/components/confirm-dialog.js',
@@ -51,6 +57,8 @@ const APP_SHELL = [
   './js/components/icons.js',
   './js/components/reminder-banner.js',
   './js/components/sync-conflict-dialog.js',
+  './js/components/skeleton.js',
+  './js/components/route-progress.js',
   './js/modules/budget/budget.repository.js',
   './js/modules/budget/budget.module.js',
   './js/modules/dashboard/dashboard.module.js',

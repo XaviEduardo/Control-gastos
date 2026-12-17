@@ -9,16 +9,19 @@ import { toISODate, formatDateShort } from '../../core/dates.js';
 import { isRequired, isPositiveNumber, isValidDate, validate, escapeHtml } from '../../core/validators.js';
 import { FREQUENCY_OPTIONS } from '../../services/recurrenceService.js';
 import MovementTemplateRepository from './movement-template.repository.js';
-import { templateToMovementPayload } from '../../services/movementTemplateService.js';
+import { templateToMovementPayload, topExpenseCategories, lastUsedCategoryId } from '../../services/movementTemplateService.js';
 import { saveMovementWithHistory } from './amount-change-dialog.js';
+import ExpenseRepository from '../expenses/expense.repository.js';
 
 const incomeTypeRepo = createCategoryRepository('incomeTypes');
 const expenseCategoryRepo = createCategoryRepository('expenseCategories');
 
-/** type: 'income'|'expense'. existing: registro a editar (opcional). defaultDate: "YYYY-MM-DD"
+/** type: 'income'|'expense'. quick (T8): captura rápida de gasto nuevo — monto primero, chips de
+ * categorías frecuentes y recurrencia plegada; por defecto activa al crear un gasto. existing: registro a editar (opcional). defaultDate: "YYYY-MM-DD"
  * para prellenar la fecha al crear. onSaved: callback tras guardar exitosamente. */
-export function openMovementForm({ type, existing, defaultDate, onSaved }) {
+export function openMovementForm({ type, existing, defaultDate, onSaved, quick }) {
   const isIncome = type === 'income';
+  const isQuick = !existing && !isIncome && quick !== false;
   const categoryRepo = isIncome ? incomeTypeRepo : expenseCategoryRepo;
   const categories = categoryRepo.list({ includeInactive: false });
 
@@ -31,33 +34,35 @@ export function openMovementForm({ type, existing, defaultDate, onSaved }) {
   const form = document.createElement('form');
   form.id = formId;
   form.className = 'form-grid';
-  form.innerHTML = `
-    ${existing ? '' : `
+  const templateHtml = existing ? '' : `
     <div data-template-picker>
       <label for="${formId}-template">Usar plantilla (opcional)</label>
       <select id="${formId}-template" name="templateId">
         <option value="">Captura manual</option>
       </select>
     </div>
-    `}
+    `;
+  const descriptionHtml = `
     <div>
-      <label for="${formId}-description">Concepto</label>
-      <input type="text" id="${formId}-description" name="description" required value="${escapeHtml(existing?.description || '')}">
-    </div>
-    <div class="form-row">
+      <label for="${formId}-description">Concepto${isQuick ? ' (opcional)' : ''}</label>
+      <input type="text" id="${formId}-description" name="description" ${isQuick ? 'placeholder="Por defecto, el nombre de la categoría"' : 'required'} value="${escapeHtml(existing?.description || '')}">
+    </div>`;
+  const amountHtml = `
       <div>
         <label for="${formId}-amount">Cantidad</label>
         <input type="number" inputmode="decimal" id="${formId}-amount" name="amount" min="0" step="0.01" required value="${existing?.amount ?? ''}">
-      </div>
+      </div>`;
+  const dateHtml = `
       <div>
         <label for="${formId}-date">Fecha</label>
         <input type="date" id="${formId}-date" name="date" required value="${existing?.date ? existing.date.slice(0, 10) : (defaultDate || toISODate(new Date()))}">
-      </div>
-    </div>
+      </div>`;
+  const categoryHtml = `
     <div>
       <label for="${formId}-category">${isIncome ? 'Tipo' : 'Categoría'}</label>
       <select id="${formId}-category" name="categoryRef"></select>
-    </div>
+    </div>`;
+  const recurrenceHtml = `
     <div>
       <label for="${formId}-frequency">Recurrencia</label>
       <select id="${formId}-frequency" name="frequency"></select>
@@ -69,9 +74,37 @@ export function openMovementForm({ type, existing, defaultDate, onSaved }) {
     <div data-end-date class="${!existing?.frequency || existing.frequency === 'once' ? 'hidden' : ''}">
       <label for="${formId}-endDate">Termina el (opcional)</label>
       <input type="date" id="${formId}-endDate" name="endDate" value="${escapeHtml(existing?.endDate || '')}">
+    </div>`;
+  if (isQuick) {
+    form.innerHTML = `
+    ${amountHtml}
+    ${descriptionHtml}
+    <div>
+      <span class="form-label" id="${formId}-chips-label">${'Categoría'}</span>
+      <div class="chip-row" role="group" aria-labelledby="${formId}-chips-label" data-category-chips></div>
     </div>
+    <div>
+      <label for="${formId}-category">Otra categoría</label>
+      <select id="${formId}-category" name="categoryRef"></select>
+    </div>
+    ${dateHtml}
+    ${templateHtml}
+    <details data-more-options>
+      <summary>Más opciones (recurrencia)</summary>
+      <div class="form-grid">${recurrenceHtml}</div>
+    </details>
     <p class="form-error hidden"></p>
   `;
+  } else {
+    form.innerHTML = `
+    ${templateHtml}
+    ${descriptionHtml}
+    <div class="form-row">${amountHtml}${dateHtml}</div>
+    ${categoryHtml}
+    ${recurrenceHtml}
+    <p class="form-error hidden"></p>
+  `;
+  }
 
   const categorySelect = form.querySelector(`#${formId}-category`);
   const existingCategoryId = isIncome ? existing?.incomeTypeId : existing?.categoryId;
@@ -83,6 +116,41 @@ export function openMovementForm({ type, existing, defaultDate, onSaved }) {
   }
   categorySelect.innerHTML = categories.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
   if (existingCategoryId) categorySelect.value = existingCategoryId;
+
+  if (isQuick) {
+    const chipRow = form.querySelector('[data-category-chips]');
+    const expenses = ExpenseRepository.list();
+    const lastUsed = lastUsedCategoryId(expenses, categories);
+    if (lastUsed) categorySelect.value = lastUsed;
+    const syncChips = () => {
+      chipRow.querySelectorAll('button').forEach((chip) => {
+        const active = chip.dataset.categoryId === categorySelect.value;
+        chip.classList.toggle('chip--active', active);
+        chip.setAttribute('aria-pressed', String(active));
+      });
+    };
+    topExpenseCategories(expenses, categories, 6).forEach((category) => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'chip';
+      chip.dataset.categoryId = category.id;
+      chip.textContent = category.name;
+      chip.addEventListener('click', () => {
+        categorySelect.value = category.id;
+        syncChips();
+      });
+      chipRow.appendChild(chip);
+    });
+    categorySelect.addEventListener('change', syncChips);
+    form.addEventListener('categorysync', syncChips);
+    syncChips();
+    form.querySelector(`#${formId}-amount`).addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter') return;
+      event.preventDefault();
+      if (typeof form.requestSubmit === 'function') form.requestSubmit();
+      else form.dispatchEvent(new Event('submit', { cancelable: true }));
+    });
+  }
 
   const freqSelect = form.querySelector(`#${formId}-frequency`);
   freqSelect.innerHTML = FREQUENCY_OPTIONS.map((f) => `<option value="${f.value}">${f.label}</option>`).join('');
@@ -114,6 +182,11 @@ export function openMovementForm({ type, existing, defaultDate, onSaved }) {
         freqSelect.value = appliedTemplatePayload.frequency || 'once';
         form.querySelector(`#${formId}-interval`).value = appliedTemplatePayload.intervalDays || 30;
         syncFrequencyFields();
+        form.dispatchEvent(new Event('categorysync'));
+        if (appliedTemplatePayload.frequency && appliedTemplatePayload.frequency !== 'once') {
+          const more = form.querySelector('[data-more-options]');
+          if (more) more.open = true;
+        }
       });
     } else {
       form.querySelector('[data-template-picker]')?.classList.add('hidden');
@@ -132,11 +205,15 @@ export function openMovementForm({ type, existing, defaultDate, onSaved }) {
   saveBtn.textContent = existing ? 'Guardar cambios' : `Agregar ${isIncome ? 'ingreso' : 'gasto'}`;
   footer.append(cancelBtn, saveBtn);
 
-  const openFormModal = () => openModal({
-    title: existing ? `Editar ${isIncome ? 'ingreso' : 'gasto'}` : `Agregar ${isIncome ? 'ingreso' : 'gasto'}`,
-    content: form,
-    footer,
-  });
+  const openFormModal = () => {
+    const opened = openModal({
+      title: existing ? `Editar ${isIncome ? 'ingreso' : 'gasto'}` : `Agregar ${isIncome ? 'ingreso' : 'gasto'}`,
+      content: form,
+      footer,
+    });
+    if (isQuick) form.querySelector(`#${formId}-amount`)?.focus();
+    return opened;
+  };
   let modal = openFormModal();
   cancelBtn.addEventListener('click', () => modal.close());
 
@@ -145,8 +222,9 @@ export function openMovementForm({ type, existing, defaultDate, onSaved }) {
     const data = new FormData(form);
     const categoryId = data.get('categoryRef');
 
+    const categoryName = categories.find((c) => c.id === categoryId)?.name || '';
     const payload = {
-      description: data.get('description'),
+      description: isQuick && !String(data.get('description') || '').trim() ? categoryName : data.get('description'),
       amount: data.get('amount'),
       date: data.get('date'),
       frequency: data.get('frequency'),

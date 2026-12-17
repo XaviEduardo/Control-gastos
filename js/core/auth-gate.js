@@ -1,7 +1,12 @@
 // Pantalla de login/recuperar contraseña — bloquea el montaje de la app (app.js) hasta que
 // exista una sesión de Supabase "normal" (no de recuperación). Los registros públicos están
-// cerrados: no existe alta de cuentas. Markup reutiliza .card, .form-grid, .btn (ver base.css) +
-// el set de iconos compartido (js/components/icons.js), sin librerías ni patrones nuevos.
+// cerrados: no existe alta de cuentas.
+// T9 — identidad propia (estilos en css/auth.css): fondo "aurora" animado solo con
+// transform/opacity, ilustración SVG original (monedero + tarjeta + monedas + carrito), panel
+// de vista previa DECORATIVO (aria-hidden, sin cifras), logo que se dibuja, saludo según la
+// hora y tarjeta translúcida. El shell se pinta una vez; al cambiar de vista solo se
+// reemplaza el contenido de la tarjeta (transición suave, sin reiniciar animaciones).
+// Respeta el modo/paleta del usuario: js/theme-boot.js los aplica antes de pintar.
 
 import {
   getSession, onAuthStateChange, signInWithPassword,
@@ -9,6 +14,16 @@ import {
 } from './auth.js';
 import { escapeHtml } from './validators.js';
 import { iconMarkup } from '../components/icons.js';
+import { hideBootSplash } from './boot-splash.js';
+import { isRecoveryUrl } from './auth-url.js';
+
+export { isRecoveryUrl };
+
+// URL capturada al evaluar el módulo: supabase-js limpia `location.hash` durante su
+// inicialización asíncrona (después de esta evaluación síncrona del grafo de módulos).
+const INITIAL_URL = typeof location === 'undefined'
+  ? { hash: '', search: '' }
+  : { hash: location.hash, search: location.search };
 
 const MIN_PASSWORD_LENGTH = 6; // mínimo que exige Supabase
 
@@ -38,6 +53,7 @@ export function waitForSession(authScreen, appShell) {
   return new Promise((resolve) => {
     let settled = false;
     let inRecovery = false;
+    let recoveryShown = false;
 
     function settle(session) {
       if (settled || inRecovery) return;
@@ -51,16 +67,32 @@ export function waitForSession(authScreen, appShell) {
     function showAuthScreen() {
       appShell.classList.add('hidden');
       authScreen.classList.remove('hidden');
+      hideBootSplash();
     }
+
+    // Formulario de contraseña nueva (idempotente: la URL y el evento pueden pedirlo ambos).
+    function startRecovery() {
+      inRecovery = true;
+      if (recoveryShown) return;
+      recoveryShown = true;
+      showAuthScreen();
+      renderUpdatePasswordForm(authScreen, async () => {
+        inRecovery = false;
+        clearRecoveryParams();
+        const current = await getSession().catch(() => null);
+        if (current) { settle(current); return; }
+        recoveryShown = false;
+        renderAuthShell(authScreen, 'signIn');
+      });
+    }
+
+    // Enlace de recuperación: se pide la contraseña nueva ANTES de que getSession()/
+    // INITIAL_SESSION puedan dejar pasar a la app (PASSWORD_RECOVERY llega después).
+    if (isRecoveryUrl(INITIAL_URL.hash, INITIAL_URL.search)) startRecovery();
 
     onAuthStateChange((session, event) => {
       if (event === 'PASSWORD_RECOVERY') {
-        inRecovery = true;
-        showAuthScreen();
-        renderUpdatePasswordForm(authScreen, () => {
-          inRecovery = false;
-          settle(session);
-        });
+        startRecovery();
         return;
       }
       if (session) settle(session);
@@ -68,41 +100,162 @@ export function waitForSession(authScreen, appShell) {
 
     getSession().then((session) => {
       if (session) { settle(session); return; }
+      // Enlace caducado/inválido: sin sesión no se puede cambiar la contraseña → login normal.
+      inRecovery = false;
+      recoveryShown = false;
       showAuthScreen();
       renderAuthShell(authScreen, 'signIn');
     });
   });
 }
 
+// Al terminar la recuperación se quita `type=recovery` de la URL (supabase-js ya limpia el hash
+// del flujo implícito); así recargar no vuelve a pedir contraseña.
+function clearRecoveryParams() {
+  if (typeof location === 'undefined' || typeof history === 'undefined') return;
+  if (!isRecoveryUrl(location.hash, location.search)) return;
+  history.replaceState(history.state, '', location.pathname);
+}
+
 // ---------- Helpers de UI ----------
 
 const BENEFITS = [
-  ['trending-up', 'Gastos e ingresos'],
-  ['cart', 'Mandado y precios'],
-  ['rotate-ccw', 'Sincronizado en la nube'],
+  ['trending-up', 'Ingresos, gastos y presupuesto'],
+  ['cart', 'Tu lista del mandado y precios'],
+  ['rotate-ccw', 'Sincronizado en tus dispositivos'],
 ];
 
-// Mismo shell para todas las vistas: marca (+ beneficios en laptop) y tarjeta. `cardHtml` es
-// markup ya escapado por quien lo arma.
-function renderShell(container, cardHtml) {
-  container.innerHTML = `
-    <div class="auth-screen__layout">
-      <aside class="auth-screen__aside">
-        <div class="auth-screen__brand">
-          <span class="auth-screen__logo" aria-hidden="true">${iconMarkup('wallet', { size: 26 })}</span>
-          <p class="auth-screen__name">Control de Gastos</p>
-          <p class="auth-screen__tagline">Tus finanzas y tu mandado</p>
-        </div>
-        <ul class="auth-screen__benefits">
-          ${BENEFITS.map(([icon, text]) => `<li><span class="auth-screen__benefit-icon" aria-hidden="true">${iconMarkup(icon, { size: 18 })}</span>${text}</li>`).join('')}
-        </ul>
-      </aside>
-      <main class="auth-screen__main">
-        <div class="auth-screen__card card">${cardHtml}</div>
-      </main>
+// Saludo contextual según la hora local del dispositivo.
+export function greetingForHour(hour) {
+  if (hour >= 5 && hour < 12) return 'Buenos días';
+  if (hour >= 12 && hour < 19) return 'Buenas tardes';
+  return 'Buenas noches';
+}
+
+// Logo: monedero que "se dibuja" al cargar (stroke-dashoffset con pathLength=1, ver auth.css).
+const LOGO_SVG = `
+  <svg class="auth-logo" viewBox="0 0 64 64" width="44" height="44" fill="none" aria-hidden="true">
+    <rect class="auth-logo__bg" x="2" y="2" width="60" height="60" rx="18"/>
+    <path class="auth-logo__stroke" pathLength="1" d="M15 23a5 5 0 0 1 5-5h22a5 5 0 0 1 5 5v18a5 5 0 0 1-5 5H20a5 5 0 0 1-5-5z"/>
+    <path class="auth-logo__stroke auth-logo__stroke--late" pathLength="1" d="M47 28h-7a4 4 0 0 0 0 8h7"/>
+    <circle class="auth-logo__dot" cx="40.5" cy="32" r="1.8"/>
+  </svg>`;
+
+// Ilustración original: tarjeta + monedero al frente + monedas apiladas + carrito con bolsa.
+// Colores por clases (auth.css) para seguir la paleta activa. Decorativa.
+const ART_SVG = `
+  <svg class="auth-art" viewBox="0 0 320 220" fill="none" aria-hidden="true" focusable="false">
+    <ellipse class="auth-art__shadow" cx="150" cy="204" rx="118" ry="10"/>
+    <g class="auth-art__float auth-art__float--card">
+      <rect class="auth-art__card" x="70" y="30" width="150" height="92" rx="14" transform="rotate(-9 145 76)"/>
+      <rect class="auth-art__card-chip" x="88" y="56" width="24" height="18" rx="4" transform="rotate(-9 145 76)"/>
+      <rect class="auth-art__card-line" x="88" y="92" width="86" height="7" rx="3.5" transform="rotate(-9 145 76)"/>
+    </g>
+    <g class="auth-art__float auth-art__float--wallet">
+      <rect class="auth-art__wallet" x="52" y="82" width="176" height="112" rx="20"/>
+      <path class="auth-art__wallet-flap" d="M52 110c0-15.5 12.5-28 28-28h120c15.5 0 28 12.5 28 28v4H52z"/>
+      <rect class="auth-art__clasp" x="184" y="122" width="58" height="38" rx="12"/>
+      <circle class="auth-art__clasp-dot" cx="204" cy="141" r="6"/>
+      <rect class="auth-art__stitch" x="70" y="170" width="90" height="6" rx="3"/>
+    </g>
+    <g class="auth-art__float auth-art__float--coins">
+      <ellipse class="auth-art__coin-side" cx="270" cy="182" rx="26" ry="9"/>
+      <rect class="auth-art__coin-side" x="244" y="166" width="52" height="16"/>
+      <ellipse class="auth-art__coin" cx="270" cy="166" rx="26" ry="9"/>
+      <rect class="auth-art__coin-side" x="250" y="150" width="52" height="16"/>
+      <ellipse class="auth-art__coin" cx="276" cy="150" rx="26" ry="9"/>
+    </g>
+    <g class="auth-art__float auth-art__float--cart">
+      <path class="auth-art__cart" d="M246 40h10l9 44h40l8-30h-52"/>
+      <circle class="auth-art__cart-wheel" cx="272" cy="96" r="5"/>
+      <circle class="auth-art__cart-wheel" cx="300" cy="96" r="5"/>
+      <path class="auth-art__leaf" d="M282 50c0-12 9-20 22-20 0 13-9 21-22 20z"/>
+      <path class="auth-art__leaf-vein" d="M283 49c5-5 10-10 17-15"/>
+    </g>
+    <circle class="auth-art__spark auth-art__spark--a" cx="40" cy="60" r="4"/>
+    <circle class="auth-art__spark auth-art__spark--b" cx="236" cy="18" r="3"/>
+    <circle class="auth-art__spark auth-art__spark--c" cx="30" cy="150" r="2.5"/>
+  </svg>`;
+
+// Panel de vista previa — DECORATIVO (aria-hidden): solo formas, sin cifras que parezcan
+// datos reales del usuario.
+const PREVIEW_HTML = `
+  <div class="auth-preview" aria-hidden="true">
+    <div class="auth-preview__card auth-preview__card--ring">
+      <svg class="auth-preview__ring" viewBox="0 0 44 44">
+        <circle class="auth-preview__ring-track" cx="22" cy="22" r="17"/>
+        <circle class="auth-preview__ring-value" cx="22" cy="22" r="17" pathLength="100"/>
+      </svg>
+      <div class="auth-preview__text">
+        <span class="auth-preview__label">Presupuesto</span>
+        <span class="auth-preview__line"></span>
+      </div>
     </div>
-  `;
-  return container.querySelector('.auth-screen__card');
+    <div class="auth-preview__card auth-preview__card--bars">
+      <span class="auth-preview__label">Semana</span>
+      <div class="auth-preview__bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    </div>
+    <div class="auth-preview__card auth-preview__card--list">
+      <span class="auth-preview__label">Mandado</span>
+      <ul class="auth-preview__list">
+        <li class="is-done"><span class="auth-preview__check"></span><span class="auth-preview__line"></span></li>
+        <li class="is-done"><span class="auth-preview__check"></span><span class="auth-preview__line auth-preview__line--short"></span></li>
+        <li><span class="auth-preview__check"></span><span class="auth-preview__line"></span></li>
+      </ul>
+    </div>
+  </div>`;
+
+function brandHtml() {
+  const greeting = greetingForHour(new Date().getHours());
+  return `
+    <section class="auth__brand" aria-labelledby="authBrandName">
+      <div class="auth__wordmark">
+        ${LOGO_SVG}
+        <span class="auth__name" id="authBrandName">Control de Gastos</span>
+      </div>
+      <div class="auth__intro">
+        <p class="auth__greeting">${greeting}</p>
+        <p class="auth__headline">Tu dinero y tu mandado, <span class="auth__headline-accent">en orden.</span></p>
+        <p class="auth__value">Registra gastos, cuida tu presupuesto y arma la lista del súper en un solo lugar.</p>
+      </div>
+      <div class="auth__art">
+        ${ART_SVG}
+        ${PREVIEW_HTML}
+      </div>
+      <ul class="auth__benefits">
+        ${BENEFITS.map(([icon, text]) => `<li><span class="auth__benefit-icon" aria-hidden="true">${iconMarkup(icon, { size: 18 })}</span>${text}</li>`).join('')}
+      </ul>
+    </section>`;
+}
+
+// Mismo shell para todas las vistas. La primera vez pinta todo (fondo, marca, tarjeta); en
+// cambios de vista posteriores solo reemplaza el contenido de la tarjeta con una transición y
+// mueve el foco al título nuevo (lectores de pantalla). `cardHtml` es markup ya escapado por
+// quien lo arma.
+function renderShell(container, cardHtml) {
+  let card = container.querySelector('.auth__card');
+  const isSwap = !!card;
+  if (!isSwap) {
+    container.innerHTML = `
+      <div class="auth">
+        <div class="auth__aurora" aria-hidden="true">
+          <span class="auth__orb auth__orb--a"></span>
+          <span class="auth__orb auth__orb--b"></span>
+          <span class="auth__orb auth__orb--c"></span>
+        </div>
+        <div class="auth__layout">
+          ${brandHtml()}
+          <main class="auth__main">
+            <div class="auth__card"></div>
+          </main>
+        </div>
+      </div>
+    `;
+    card = container.querySelector('.auth__card');
+  }
+  card.innerHTML = `<div class="auth__view${isSwap ? ' auth__view--enter' : ''}">${cardHtml}</div>`;
+  if (isSwap) card.querySelector('.auth__title')?.focus({ preventScroll: true });
+  return card;
 }
 
 function fieldWithIcon(icon, inputHtml) {
@@ -111,15 +264,15 @@ function fieldWithIcon(icon, inputHtml) {
 
 function emailField(id, autocomplete) {
   return `
-    <div>
-      <label for="${id}">Correo</label>
+    <div class="auth-field">
+      <label for="${id}">Correo electrónico</label>
       ${fieldWithIcon('mail', `<input type="email" id="${id}" name="email" class="input-group__input" required inputmode="email" autocomplete="${autocomplete}" autocapitalize="none" autocorrect="off" spellcheck="false">`)}
     </div>`;
 }
 
 function passwordField(id, label, autocomplete, describedBy = '') {
   return `
-    <div>
+    <div class="auth-field">
       <label for="${id}">${label}</label>
       <div class="input-group input-group--password">
         <span class="input-group__icon">${iconMarkup('lock', { size: 18 })}</span>
@@ -191,17 +344,17 @@ function renderAuthShell(container, view, context) {
 
 function renderSignInForm(container) {
   const card = renderShell(container, `
-    <h1 class="card-title">Bienvenido de nuevo</h1>
-    <p class="text-secondary auth-lead mb-md">Inicia sesión para ver tus finanzas y tu mandado.</p>
+    <h1 class="auth__title" tabindex="-1">Bienvenido de nuevo</h1>
+    <p class="auth__lead">Entra para ver tus finanzas y tu mandado.</p>
     <form class="form-grid" id="authForm" novalidate>
       ${emailField('authEmail', 'username')}
       ${passwordField('authPassword', 'Contraseña', 'current-password')}
       ${CAPS_HINT}
       ${ERROR_SLOT}
-      <button type="submit" class="btn btn--primary btn--lg btn--block">Entrar</button>
+      <button type="submit" class="btn btn--primary btn--lg btn--block auth__submit">Entrar</button>
     </form>
-    <p class="auth-screen__links"><a href="#" id="authForgotLink">¿Olvidaste tu contraseña?</a></p>
-    <p class="auth-screen__note">El registro está cerrado.</p>
+    <p class="auth__links"><a href="#" id="authForgotLink">¿Olvidaste tu contraseña?</a></p>
+    <p class="auth__note">${iconMarkup('lock', { size: 14 })}<span>El registro está cerrado.</span></p>
   `);
 
   const form = card.querySelector('#authForm');
@@ -244,14 +397,15 @@ function renderSignInForm(container) {
 
 function renderForgotPasswordForm(container) {
   const card = renderShell(container, `
-    <h1 class="card-title">Recuperar contraseña</h1>
-    <p class="text-secondary auth-lead mb-md">Te mandamos un correo con un link para elegir una contraseña nueva.</p>
+    <span class="auth__badge" aria-hidden="true">${iconMarkup('rotate-ccw', { size: 22 })}</span>
+    <h1 class="auth__title" tabindex="-1">Recuperar contraseña</h1>
+    <p class="auth__lead">Te mandamos un correo con un link para elegir una contraseña nueva.</p>
     <form class="form-grid" id="forgotForm" novalidate>
       ${emailField('forgotEmail', 'email')}
       ${ERROR_SLOT}
-      <button type="submit" class="btn btn--primary btn--lg btn--block">Enviar correo</button>
+      <button type="submit" class="btn btn--primary btn--lg btn--block auth__submit">Enviar correo</button>
     </form>
-    <p class="auth-screen__links"><a href="#" id="backToSignIn">Volver a iniciar sesión</a></p>
+    <p class="auth__links"><a href="#" id="backToSignIn">Volver a iniciar sesión</a></p>
   `);
 
   card.querySelector('#backToSignIn').addEventListener('click', (event) => {
@@ -286,10 +440,12 @@ function renderForgotPasswordForm(container) {
 
 function renderForgotSentView(container, { email } = {}) {
   const card = renderShell(container, `
-    <h1 class="card-title">Revisa tu correo</h1>
-    <p class="text-secondary auth-lead mb-md">
-      Mandamos un link de recuperación a <strong>${email ? escapeHtml(email) : 'tu correo'}</strong>. Ábrelo para elegir una contraseña nueva.
+    <span class="auth__badge auth__badge--sent" aria-hidden="true">${iconMarkup('mail', { size: 24 })}<span class="auth__badge-check">${iconMarkup('check', { size: 12 })}</span></span>
+    <h1 class="auth__title" tabindex="-1">Revisa tu correo</h1>
+    <p class="auth__lead">
+      Mandamos un link de recuperación a <strong class="auth__email">${email ? escapeHtml(email) : 'tu correo'}</strong>. Ábrelo para elegir una contraseña nueva.
     </p>
+    <p class="auth__hint-box">¿No llega? Revisa la carpeta de spam o espera un par de minutos.</p>
     <button type="button" class="btn btn--secondary btn--lg btn--block" id="backToSignIn">Volver a iniciar sesión</button>
   `);
   card.querySelector('#backToSignIn').addEventListener('click', () => renderAuthShell(container, 'signIn'));
@@ -301,15 +457,16 @@ function renderForgotSentView(container, { email } = {}) {
 // waitForSession() finalmente resuelva y monte la app.
 function renderUpdatePasswordForm(authScreen, onDone) {
   const card = renderShell(authScreen, `
-    <h1 class="card-title">Elige una contraseña nueva</h1>
-    <p class="text-secondary auth-lead mb-md">Esto reemplaza tu contraseña anterior.</p>
+    <span class="auth__badge" aria-hidden="true">${iconMarkup('lock', { size: 22 })}</span>
+    <h1 class="auth__title" tabindex="-1">Elige una contraseña nueva</h1>
+    <p class="auth__lead">Esto reemplaza tu contraseña anterior.</p>
     <form class="form-grid" id="updatePasswordForm" novalidate>
       ${passwordField('newPassword', 'Contraseña nueva', 'new-password', 'newPasswordHint')}
       <p class="auth-hint" id="newPasswordHint">Mínimo ${MIN_PASSWORD_LENGTH} caracteres.</p>
       ${passwordField('confirmPassword', 'Confirmar contraseña', 'new-password')}
       ${CAPS_HINT}
       ${ERROR_SLOT}
-      <button type="submit" class="btn btn--primary btn--lg btn--block">Guardar contraseña</button>
+      <button type="submit" class="btn btn--primary btn--lg btn--block auth__submit">Guardar contraseña</button>
     </form>
   `);
 
