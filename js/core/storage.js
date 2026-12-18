@@ -34,6 +34,7 @@ import { generateId } from './id.js';
 import { emit } from './events.js';
 import { supabase } from './supabaseClient.js';
 import * as TableBackend from './table-backend.js';
+import { defaultUnits } from './default-units.js';
 
 const STORAGE_KEY = 'control-gastos:data';
 const LEGACY_STORAGE_KEY = STORAGE_KEY;
@@ -41,7 +42,7 @@ const META_KEY_PREFIX = 'control-gastos:meta';
 const MODE_KEY_PREFIX = 'control-gastos:mode';
 const OUTBOX_KEY_PREFIX = 'control-gastos:outbox';
 const CONFLICT_KEY_PREFIX = 'control-gastos:conflict';
-const CURRENT_VERSION = 8;
+const CURRENT_VERSION = 9;
 const UPLOAD_DEBOUNCE_MS = 1500;
 let currentUserId = null;
 let syncStatus = {
@@ -59,6 +60,7 @@ const COLLECTION_KEYS = [
   'stores', 'storeChains', 'storeBranches', 'prices',
   'groceryLists', 'groceryListItems',
   'budgets',
+  'units',
 ];
 
 function emptyDocument() {
@@ -1026,6 +1028,26 @@ function migrateV7ToV8(doc) {
   };
 }
 
+/** Unidades editables: el documento gana la colección `units` (antes eran valores fijos en el código).
+ * Aditiva y pura: las referencias existentes (`unit`, `purchaseUnit`, `presentationUnit`,
+ * `preferredUnit`) ya guardan el `code` ('kg', 'l', 'pza'...) y ese `code` se conserva en la
+ * semilla, así que ningún dato se reescribe. Sin unidades se siembran las 6 de siempre; si ya hay
+ * (ej. filas de la tabla `units`) solo se añaden las semilla que alguna fila ya referencia y falten. */
+function migrateV8ToV9(doc) {
+  const units = Array.isArray(doc.units) ? doc.units.map((unit) => ({ ...unit })) : [];
+  const codes = new Set(units.map((unit) => unit?.code));
+  const used = new Set();
+  [['prices', 'unit'], ['groceryListItems', 'unit'], ['productVariants', 'purchaseUnit'],
+    ['productVariants', 'presentationUnit'], ['groceryProducts', 'preferredUnit']].forEach(([key, field]) => {
+    (Array.isArray(doc[key]) ? doc[key] : []).forEach((item) => { if (item && item[field]) used.add(item[field]); });
+  });
+  defaultUnits().forEach((unit) => {
+    if (codes.has(unit.code)) return;
+    if (units.length === 0 || used.has(unit.code)) units.push(unit);
+  });
+  return { ...doc, units };
+}
+
 const MIGRATIONS = {
   1: migrateV1ToV2,
   2: migrateV2ToV3,
@@ -1034,6 +1056,7 @@ const MIGRATIONS = {
   5: migrateV5ToV6,
   6: migrateV6ToV7,
   7: migrateV7ToV8,
+  8: migrateV8ToV9,
 };
 
 /** Aplica, en orden, solo las migraciones pendientes (version actual -> CURRENT_VERSION).
@@ -1532,7 +1555,21 @@ const StorageService = {
   },
 
   getSyncStatus() {
-    return { ...syncStatus, dirty: Boolean(meta.dirty) };
+    return { ...syncStatus, dirty: Boolean(meta.dirty), pendingChanges: this.getPendingChanges() };
+  },
+
+  /** Cambios que viven solo en este dispositivo (aún no confirmados por la nube): filas del outbox en
+   * modo tablas, o 1 si hay una subida pendiente/en curso. 0 cuando todo está sincronizado, y también
+   * en una pestaña desactualizada o congelada (sus cambios ya los tiene otra pestaña o se descartaron). */
+  getPendingChanges() {
+    if (!doc || stale || frozen) return 0;
+    const rows = storageMode === 'tables' ? TableBackend.countChanges(outbox) : 0;
+    if (rows > 0) return rows;
+    return meta.dirty || pendingCount() > 0 ? 1 : 0;
+  },
+
+  hasPendingChanges() {
+    return this.getPendingChanges() > 0;
   },
 };
 

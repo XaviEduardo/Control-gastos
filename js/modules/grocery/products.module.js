@@ -16,15 +16,12 @@ import { showToast } from '../../components/toast.js';
 import { navigateTo } from '../../core/router.js';
 import { formatMoney } from '../../core/currency.js';
 import { escapeHtml } from '../../core/validators.js';
-import { createProductWithVariant, suggestedPrice, ensureOpenList, catalogEntry, setListItemQuantity, normalizeSearch } from '../../services/groceryListBuilderService.js';
-import { UNIT_OPTIONS } from './units.js';
+import { createProductWithVariant, suggestedPrice, setProductStatus, setVariantStatus, normalizeSearch } from '../../services/groceryListBuilderService.js';
+import { unitLabel, unitOptionsHtml } from './units.js';
 import { formatVariantLabel, formatVariantSuffix } from './variant-format.js';
 import { openProductImport } from './product-import.js';
 
 const categoryRepo = createCategoryRepository('groceryCategories');
-const unitLabel = (value) => UNIT_OPTIONS.find((u) => u.value === value)?.label || value;
-const unitOptionsHtml = (selected) => UNIT_OPTIONS
-  .map((u) => `<option value="${u.value}"${u.value === selected ? ' selected' : ''}>${u.label}</option>`).join('');
 
 function branchOptionsHtml(selectedId) {
   const chains = StoreChainRepository.list({ includeInactive: false });
@@ -177,23 +174,6 @@ export function renderGroceryProductsModule(container) {
       : '<span class="catalog-row__price text-muted">—</span>';
   }
 
-  function addToShoppingList(variant, keepEditing = false) {
-    const preferId = State.getSettings().selectedGroceryListId;
-    const list = ensureOpenList({ preferId });
-    const entry = catalogEntry(variant.id, list.id);
-    if (!entry) return;
-    if (!entry.itemId) setListItemQuantity(list.id, variant.id, 1);
-    if (preferId !== list.id) State.setSettings({ selectedGroceryListId: list.id });
-    showToast(entry.itemId ? 'Ya está en tu lista' : 'Producto agregado a tu lista', {
-      action: keepEditing ? undefined : { label: 'Ver lista', onClick: () => navigateTo('/mandado/lista') },
-    });
-  }
-
-  function shoppingAction(product, variant) {
-    if (product.status !== 'active' || variant?.status !== 'active') return [];
-    return [{ label: 'Agregar a mi lista', onClick: () => addToShoppingList(variant) }];
-  }
-
   function renderProductRows(list, product) {
     const variants = ProductVariantRepository.forProduct(product.id);
     const primary = variants.find((v) => v.status === 'active') || variants[0];
@@ -215,15 +195,14 @@ export function renderGroceryProductsModule(container) {
     price.innerHTML = priceMarkup(primary);
 
     const menu = createActionMenu(`Más acciones para ${product.name}`, [
-      ...shoppingAction(product, primary),
       { label: 'Editar', onClick: () => openProductForm(product) },
       { label: 'Agregar presentación', onClick: () => openVariantForm(product) },
       { label: 'Ver historial de precios', onClick: () => navigateTo('/mandado/historial') },
       {
         label: inactive ? 'Activar' : 'Desactivar',
         onClick: () => {
-          ProductRepository.setStatus(product.id, inactive ? 'active' : 'inactive');
-          showToast(inactive ? 'Producto activado' : 'Producto desactivado');
+          const removed = setProductStatus(product.id, inactive ? 'active' : 'inactive');
+          showToast(inactive ? 'Producto activado' : `Producto desactivado${removed ? ` y quitado de tu lista (${removed})` : ''}`);
           render();
         },
       },
@@ -246,13 +225,13 @@ export function renderGroceryProductsModule(container) {
     const price = document.createElement('div');
     price.innerHTML = priceMarkup(variant);
     const menu = createActionMenu(`Más acciones para ${formatVariantLabel(variant)}`, [
-      ...shoppingAction(product, variant),
       { label: 'Editar', onClick: () => openVariantForm(product, variant) },
       {
         label: variant.status === 'active' ? 'Desactivar' : 'Activar',
         onClick: () => {
-          ProductVariantRepository.setStatus(variant.id, variant.status === 'active' ? 'inactive' : 'active');
-          showToast(variant.status === 'active' ? 'Presentación desactivada' : 'Presentación activada');
+          const wasActive = variant.status === 'active';
+          const removed = setVariantStatus(variant.id, wasActive ? 'inactive' : 'active');
+          showToast(wasActive ? `Presentación desactivada${removed ? ` y quitada de tu lista (${removed})` : ''}` : 'Presentación activada');
           render();
         },
       },
@@ -304,7 +283,6 @@ export function renderGroceryProductsModule(container) {
         <label for="${formId}-price">Precio habitual (opcional)</label>
         <input type="number" inputmode="decimal" id="${formId}-price" name="defaultPrice" min="0" step="0.01" placeholder="Ej. 28.50" value="${primary?.defaultPrice ?? ''}">
       </div>
-      ${existing ? '' : '<label class="choice"><input type="checkbox" name="addToList"> También agregar a mi lista</label>'}
       <details class="form-more"${existing && (primary?.brand || primary?.presentationAmount || existing.notes) ? ' open' : ''}>
         <summary>Más detalles</summary>
         <div class="form-grid">
@@ -368,18 +346,14 @@ export function renderGroceryProductsModule(container) {
         defaultPrice: priceRaw,
       };
       const notes = data.get('notes');
-      let addedToList = false;
       try {
         if (existing) {
           ProductRepository.update(existing.id, { name, categoryId, notes: String(notes || '').trim(), preferredUnit: data.get('unit') });
           if (primary) ProductVariantRepository.update(primary.id, { ...variantFields, purchaseUnit: data.get('unit') });
           else ProductVariantRepository.create({ ...variantFields, productId: existing.id, purchaseUnit: data.get('unit') });
         } else {
-          const created = createProductWithVariant({ name, categoryId, unit: data.get('unit'), notes, ...variantFields });
-          if (form.querySelector('[name="addToList"]').checked) {
-            addToShoppingList(created.variant, addAnother);
-            addedToList = true;
-          }
+          // Registrar un producto NO lo agrega a ninguna lista: la lista se arma en "Agregar productos".
+          createProductWithVariant({ name, categoryId, unit: data.get('unit'), notes, ...variantFields });
         }
       } catch (error) {
         showError(form, [error.message]);
@@ -387,7 +361,7 @@ export function renderGroceryProductsModule(container) {
       }
 
       if (addAnother) {
-        if (!addedToList) showToast(`"${name}" agregado`);
+        showToast(`"${name}" agregado al catálogo`);
         form.querySelector('input[name="name"]').value = '';
         form.querySelector('input[name="defaultPrice"]').value = '';
         form.querySelector('input[name="brand"]').value = '';
@@ -398,7 +372,7 @@ export function renderGroceryProductsModule(container) {
         return;
       }
       modal.close();
-      if (!addedToList) showToast(existing ? 'Producto actualizado' : 'Producto agregado');
+      showToast(existing ? 'Producto actualizado' : 'Producto agregado al catálogo');
       if (!existing) {
         view.search = '';
         view.categoryFilter = 'all';

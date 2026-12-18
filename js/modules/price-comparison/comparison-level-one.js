@@ -5,6 +5,7 @@
 import ProductRepository from '../grocery/product.repository.js';
 import { compareProductAcrossStores } from '../../services/comparisonService.js';
 import { priceFreshness } from '../../services/priceService.js';
+import { getUnitLabel } from '../../services/unitService.js';
 import { navigateTo } from '../../core/router.js';
 import { renderEmptyState } from '../../components/empty-state.js';
 import { iconMarkup } from '../../components/icons.js';
@@ -12,7 +13,7 @@ import { formatMoney } from '../../core/currency.js';
 import { formatDateShort } from '../../core/dates.js';
 import { escapeHtml } from '../../core/validators.js';
 
-const DIMENSION_LABELS = { mass: 'peso', volume: 'volumen', pza: 'pieza', paquete: 'paquete' };
+const DIMENSION_LABELS = { mass: 'peso', volume: 'volumen', piece: 'pieza', pack: 'paquete' };
 
 // `state` es un objeto mutable ({ selectedProductId }) que el módulo principal conserva
 // entre renders (mismo patrón que `view` en grocery-list.module.js) para que el <select> de
@@ -96,7 +97,7 @@ function renderProductGroup(group) {
     // la fecha exacta sigue disponible en el `title` (tooltip) para quien la necesite.
     const freshness = priceFreshness(entry.priceEntry.date);
     const left = document.createElement('span');
-    left.innerHTML = `${escapeHtml(entry.store.name)} <span class="text-muted">(${entry.priceEntry.quantity} ${escapeHtml(entry.priceEntry.unit)} · <span title="${escapeHtml(formatDateShort(entry.priceEntry.date))}">${escapeHtml(freshness.label)}</span>)</span>`;
+    left.innerHTML = `${escapeHtml(entry.store.name)} <span class="text-muted">(${entry.priceEntry.quantity} ${escapeHtml(getUnitLabel(entry.priceEntry.unit))} · <span title="${escapeHtml(formatDateShort(entry.priceEntry.date))}">${escapeHtml(freshness.label)}</span>)</span>`;
 
     const right = document.createElement('span');
     const diffText = !hasComparison || entry.isBest
@@ -124,7 +125,7 @@ function renderWinnerBanner(best, baseUnit) {
     </div>
     <div class="compare-winner__price">
       <div class="compare-winner__price-value">${formatMoney(best.priceEntry.price)}</div>
-      <div class="compare-winner__price-note">${formatMoney(best.normalized.pricePerBaseUnit)}/${escapeHtml(baseUnit)} · ${best.priceEntry.quantity} ${escapeHtml(best.priceEntry.unit)} · ${escapeHtml(priceFreshness(best.priceEntry.date).label)}</div>
+      <div class="compare-winner__price-note">${formatMoney(best.normalized.pricePerBaseUnit)}/${escapeHtml(baseUnit)} · ${best.priceEntry.quantity} ${escapeHtml(getUnitLabel(best.priceEntry.unit))} · ${escapeHtml(priceFreshness(best.priceEntry.date).label)}</div>
     </div>
   `;
   return banner;

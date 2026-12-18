@@ -9,6 +9,7 @@ import GroceryListItemRepository from '../grocery/grocery-list-item.repository.j
 import StoreBranchRepository from '../stores/store-branch.repository.js';
 import { compareListAcrossStores } from '../../services/comparisonService.js';
 import { priceFreshness } from '../../services/priceService.js';
+import { getUnitLabel } from '../../services/unitService.js';
 import { navigateTo } from '../../core/router.js';
 import { renderEmptyState } from '../../components/empty-state.js';
 import { showToast } from '../../components/toast.js';
@@ -194,7 +195,7 @@ function renderOptimizedCart(result, onChange) {
       : null;
 
     const info = document.createElement('span');
-    info.innerHTML = `${escapeHtml(productName(entry.item.productId))} <span class="text-muted">(${entry.item.quantity} ${escapeHtml(entry.item.unit)} en ${escapeHtml(entry.store.name)} · ${escapeHtml(freshness.label)})</span>${preferredBranch ? `<br><span class="text-muted text-xs">Tu sucursal fijada: ${escapeHtml(preferredBranch.name)}</span>` : ''}`;
+    info.innerHTML = `${escapeHtml(productName(entry.item.productId))} <span class="text-muted">(${entry.item.quantity} ${escapeHtml(getUnitLabel(entry.item.unit))} en ${escapeHtml(entry.store.name)} · ${escapeHtml(freshness.label)})</span>${preferredBranch ? `<br><span class="text-muted text-xs">Tu sucursal fijada: ${escapeHtml(preferredBranch.name)}</span>` : ''}`;
 
     const right = document.createElement('span');
     right.className = 'flex gap-xs items-center';

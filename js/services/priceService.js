@@ -4,20 +4,13 @@
 
 import { formatMoney } from '../core/currency.js';
 import { parseFlexibleDate } from '../core/dates.js';
+import { getUnit } from './unitService.js';
 
-// Cada unidad pertenece a una "dimensión": solo unidades de la misma dimensión son
-// comparables entre sí. `toBase` convierte la cantidad a la unidad base de su dimensión.
-const UNIT_INFO = {
-  kg: { dimension: 'mass', toBase: 1, baseLabel: 'kg' },
-  g: { dimension: 'mass', toBase: 0.001, baseLabel: 'kg' },
-  l: { dimension: 'volume', toBase: 1, baseLabel: 'L' },
-  ml: { dimension: 'volume', toBase: 0.001, baseLabel: 'L' },
-  pza: { dimension: 'pza', toBase: 1, baseLabel: 'pza' },
-  paquete: { dimension: 'paquete', toBase: 1, baseLabel: 'paquete' },
-};
-
+// Cada unidad (colección editable `units`, ver unitService) pertenece a una "dimensión": solo
+// unidades de la misma dimensión son comparables entre sí. `toBaseFactor` convierte la cantidad a
+// la unidad base de su dimensión (ej. g -> kg = 0.001). Las unidades se identifican por `code`.
 export function getUnitDimension(unit) {
-  return UNIT_INFO[unit]?.dimension || null;
+  return getUnit(unit)?.dimension || null;
 }
 
 export function areComparable(unitA, unitB) {
@@ -28,11 +21,11 @@ export function areComparable(unitA, unitB) {
 /** { pricePerBaseUnit, baseUnit, dimension } o null si la unidad es desconocida o la
  * cantidad no es válida. */
 export function normalizePrice(price, quantity, unit) {
-  const info = UNIT_INFO[unit];
+  const info = getUnit(unit);
   const qty = Number(quantity) || 0;
   const amount = Number(price) || 0;
   if (!info || qty <= 0) return null;
-  const baseQuantity = qty * info.toBase;
+  const baseQuantity = qty * info.toBaseFactor;
   if (baseQuantity <= 0) return null;
   return { pricePerBaseUnit: amount / baseQuantity, baseUnit: info.baseLabel, dimension: info.dimension };
 }
@@ -45,9 +38,9 @@ export function formatNormalizedPrice(normalized) {
 /** Convierte una cantidad expresada en `unit` a la unidad base de su dimensión
  * (ej. 500 g -> 0.5 kg). Devuelve null si la unidad no se reconoce. */
 export function getBaseQuantity(quantity, unit) {
-  const info = UNIT_INFO[unit];
+  const info = getUnit(unit);
   if (!info) return null;
-  return (Number(quantity) || 0) * info.toBase;
+  return (Number(quantity) || 0) * info.toBaseFactor;
 }
 
 // V2-7 (Comparador V2, ver docs/v2-roadmap.md): "frescura" de un precio — puramente derivada

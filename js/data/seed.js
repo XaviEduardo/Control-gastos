@@ -2,6 +2,7 @@
 // o al restablecer explícitamente (ver docs/decisions.md). Todo aquí es editable/eliminable.
 
 import { generateId } from '../core/id.js';
+import { defaultUnits } from '../core/default-units.js';
 
 const GROCERY_CATEGORY_DEFS = [
   { name: 'Frutas y Verduras', icon: '🥦' },
@@ -112,5 +113,6 @@ export function buildSeed() {
     groceryLists,
     groceryListItems,
     budgets: [],
+    units: defaultUnits(),
   };
 }

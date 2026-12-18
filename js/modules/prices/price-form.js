@@ -13,7 +13,7 @@ import { openModal } from '../../components/modal.js';
 import { showToast } from '../../components/toast.js';
 import { toISODate } from '../../core/dates.js';
 import { isRequired, isPositiveNumber, isValidDate, validate, escapeHtml } from '../../core/validators.js';
-import { UNIT_OPTIONS } from '../grocery/units.js';
+import { unitOptionsHtml } from '../grocery/units.js';
 
 /** Resuelve la variante a estampar en un precio nuevo capturado por producto (no por
  * variante): solo si hay EXACTAMENTE una variante activa, para no adivinar entre varias. */
@@ -65,7 +65,7 @@ export function openPriceForm({ existing, defaultProductId, onSaved } = {}) {
       </div>
       <div>
         <label for="${formId}-unit">Unidad</label>
-        <select id="${formId}-unit" name="unit">${UNIT_OPTIONS.map((u) => `<option value="${u.value}">${u.label}</option>`).join('')}</select>
+        <select id="${formId}-unit" name="unit">${unitOptionsHtml(existing?.unit || 'l')}</select>
       </div>
     </div>
     <div class="form-row">
@@ -88,7 +88,7 @@ export function openPriceForm({ existing, defaultProductId, onSaved } = {}) {
   const storeSelect = form.querySelector(`#${formId}-store`);
   if (existing?.storeId) storeSelect.value = existing.storeId;
   const unitSelect = form.querySelector(`#${formId}-unit`);
-  unitSelect.value = existing?.unit || 'l';
+  unitSelect.value = existing?.unit || unitSelect.value;
 
   const footer = document.createElement('div');
   const cancelBtn = document.createElement('button');

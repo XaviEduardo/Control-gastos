@@ -10,7 +10,7 @@ import { updateListItem } from '../../services/groceryListBuilderService.js';
 import { openModal } from '../../components/modal.js';
 import { showToast } from '../../components/toast.js';
 import { escapeHtml } from '../../core/validators.js';
-import { UNIT_OPTIONS } from './units.js';
+import { unitOptionsHtml } from './units.js';
 import { describeItem } from './grocery-item-row.js';
 import { itemEffectiveSubtotal } from '../../services/groceryService.js';
 import { formatMoney } from '../../core/currency.js';
@@ -44,7 +44,7 @@ export function openShoppingItemSheet({ itemId, list, field, onChange, onRemove 
       </div>
       <div>
         <label for="${formId}-unit">Unidad</label>
-        <select id="${formId}-unit" name="unit">${UNIT_OPTIONS.map((u) => `<option value="${u.value}"${u.value === item.unit ? ' selected' : ''}>${u.label}</option>`).join('')}</select>
+        <select id="${formId}-unit" name="unit">${unitOptionsHtml(item.unit)}</select>
       </div>
     </div>
     ${list.status === 'open' ? `<label class="choice">

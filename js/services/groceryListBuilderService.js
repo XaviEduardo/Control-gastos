@@ -10,7 +10,7 @@ import GroceryListRepository from '../modules/grocery/grocery-list.repository.js
 import GroceryListItemRepository from '../modules/grocery/grocery-list-item.repository.js';
 import ExpenseRepository from '../modules/expenses/expense.repository.js';
 import { createCategoryRepository } from '../modules/shared/category-repository.js';
-import { UNIT_OPTIONS } from '../modules/grocery/units.js';
+import { resolveUnitCode } from './unitService.js';
 import { formatVariantSuffix } from '../modules/grocery/variant-format.js';
 import { frequentProductIds, listTotals, itemsForList, itemEffectiveSubtotal } from './groceryService.js';
 import { getMandadoCategoryId } from './financeService.js';
@@ -64,8 +64,7 @@ export function suggestedPrice(variantId) {
 const norm = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
 
 function resolveUnit(raw) {
-  const t = norm(raw);
-  return UNIT_OPTIONS.find((u) => u.value === t || norm(u.label) === t)?.value || null;
+  return resolveUnitCode(raw);
 }
 
 function splitLine(line) {
@@ -357,6 +356,45 @@ export function removeListItem(itemId) {
 
 export function restoreListItem(snapshot) {
   return GroceryListItemRepository.restore(snapshot);
+}
+
+// Regla: crear, importar o editar un producto NUNCA toca las listas; agregar a la lista es siempre
+// una acción explícita (setListItemQuantity / repeatLastList). Al desactivar un producto o una
+// presentación solo se limpian sus items de listas ABIERTAS (las cerradas conservan su historial).
+function removeFromOpenLists(match) {
+  const openIds = new Set(GroceryListRepository.list().filter((l) => l.status === 'open').map((l) => l.id));
+  return GroceryListItemRepository.removeMany(
+    State.getCollection('groceryListItems').filter((item) => openIds.has(item.groceryListId) && match(item)).map((item) => item.id),
+  );
+}
+
+/** Activa/desactiva un producto. Al desactivarlo se quitan sus items de las listas abiertas;
+ * devuelve cuántos se quitaron. */
+export function setProductStatus(productId, status) {
+  ProductRepository.setStatus(productId, status);
+  if (status === 'active') return 0;
+  const variantIds = new Set(ProductVariantRepository.forProduct(productId).map((v) => v.id));
+  return removeFromOpenLists((item) => item.productId === productId || variantIds.has(item.productVariantId));
+}
+
+/** Activa/desactiva una presentación; al desactivarla se quitan sus items de las listas abiertas. */
+export function setVariantStatus(variantId, status) {
+  ProductVariantRepository.setStatus(variantId, status);
+  if (status === 'active') return 0;
+  return removeFromOpenLists((item) => item.productVariantId === variantId);
+}
+
+/** "Vaciar lista": quita todos los items de una lista (acción explícita con confirmación en la UI). */
+export function clearListItems(listId) {
+  return GroceryListItemRepository.removeMany(itemsForList(listId).map((item) => item.id));
+}
+
+/** Items sin lista o sin producto (datos viejos): los quita. Devuelve cuántos. */
+export function pruneOrphanListItems() {
+  const listIds = new Set(GroceryListRepository.list().map((l) => l.id));
+  const productIds = new Set(ProductRepository.list().map((p) => p.id));
+  return GroceryListItemRepository.removeMany(State.getCollection('groceryListItems')
+    .filter((item) => !listIds.has(item.groceryListId) || !productIds.has(item.productId)).map((item) => item.id));
 }
 
 /** Progreso de compra de una lista (reutiliza listTotals/itemEffectiveSubtotal). `estimatedTotal`

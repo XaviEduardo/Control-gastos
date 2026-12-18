@@ -10,10 +10,9 @@ import StoreBranchRepository from '../stores/store-branch.repository.js';
 import { itemEffectiveSubtotal } from '../../services/groceryService.js';
 import { formatMoney } from '../../core/currency.js';
 import { escapeHtml } from '../../core/validators.js';
-import { UNIT_OPTIONS } from './units.js';
+import { unitLabel } from './units.js';
 import { formatVariantSuffix } from './variant-format.js';
 
-const unitLabel = (value) => UNIT_OPTIONS.find((u) => u.value === value)?.label || value;
 
 function hasValue(v) {
   return v !== null && v !== undefined && v !== '';

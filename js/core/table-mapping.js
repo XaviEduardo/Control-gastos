@@ -150,6 +150,11 @@ function def(key, table, comment, cols, o = {}) {
 
 // Orden de dependencias: padres antes que hijos (inserción); el borrado usa el orden inverso.
 export const COLLECTIONS = [
+  def('units', 'units', 'Unidades de medida del usuario: factor para convertir a la unidad base de su dimensión.', [
+    c('code', 'code', 'text'), c('label', 'label', 'text'),
+    c('dimension', 'dimension', 'enum', { values: ['mass', 'volume', 'piece', 'pack'] }),
+    c('toBaseFactor', 'to_base_factor', 'num'), c('baseLabel', 'base_label', 'text'), status,
+  ]),
   def('incomeTypes', 'income_types', 'Tipos de ingreso (catálogo editable).', [name, status]),
   def('expenseCategories', 'expense_categories', 'Categorías de gasto (catálogo editable).', [name, c('icon', 'icon', 'text'), status]),
   def('groceryCategories', 'grocery_categories', 'Categorías de mandado (catálogo editable).', [name, c('icon', 'icon', 'text'), status]),

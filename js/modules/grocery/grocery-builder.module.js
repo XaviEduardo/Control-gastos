@@ -18,10 +18,9 @@ import { navigateTo } from '../../core/router.js';
 import { formatMoney } from '../../core/currency.js';
 import { escapeHtml } from '../../core/validators.js';
 import { openProductImport } from './product-import.js';
-import { UNIT_OPTIONS } from './units.js';
+import { unitLabel, unitOptionsHtml } from './units.js';
 
 const categoryRepo = createCategoryRepository('groceryCategories');
-const unitLabel = (value) => UNIT_OPTIONS.find((u) => u.value === value)?.label || value;
 const formatQty = (q) => (Number.isInteger(q) ? String(q) : String(Math.round(q * 100) / 100));
 
 export function renderGroceryBuilderModule(container) {
@@ -55,7 +54,7 @@ export function renderGroceryBuilderModule(container) {
       const empty = renderEmptyState({
         iconMarkup: 'cart',
         title: '¿Qué necesitas comprar?',
-        message: 'Tu primer producto también se guardará en el catálogo para la próxima compra.',
+        message: 'Tu primer producto se guardará en el catálogo y en tu lista. También puedes registrar productos desde Configuración.',
         actionLabel: 'Agregar primer producto',
         onAction: () => openQuickAdd(view.search),
       });
@@ -392,7 +391,7 @@ export function renderGroceryBuilderModule(container) {
         </div>
         <div>
           <label for="${formId}-unit">Unidad de compra</label>
-          <select id="${formId}-unit" name="unit">${UNIT_OPTIONS.map((u) => `<option value="${u.value}"${u.value === 'pza' ? ' selected' : ''}>${u.label}</option>`).join('')}</select>
+          <select id="${formId}-unit" name="unit">${unitOptionsHtml('pza')}</select>
         </div>
       </div>
       <div>
@@ -410,14 +409,19 @@ export function renderGroceryBuilderModule(container) {
     save.type = 'submit';
     save.className = 'btn btn--primary';
     save.setAttribute('form', formId);
-    save.textContent = 'Agregar a mi lista';
-    footer.append(cancel, save);
+    save.textContent = 'Crear y agregar a mi lista';
+    const catalogOnly = document.createElement('button');
+    catalogOnly.type = 'button';
+    catalogOnly.className = 'btn btn--secondary';
+    catalogOnly.textContent = 'Solo guardar en catálogo';
+    footer.append(cancel, catalogOnly, save);
     const modal = openModal({ title: 'Nuevo producto', content: form, footer });
     form.querySelector(name ? '[name="quantity"]' : '[name="name"]').focus();
     cancel.addEventListener('click', () => modal.close());
 
-    form.addEventListener('submit', (event) => {
-      event.preventDefault();
+    // Crear un producto desde aquí es una acción explícita: "Crear y agregar" lo pone en la lista;
+    // "Solo guardar en catálogo" lo registra sin tocar la lista.
+    function submitQuick(addToList) {
       const data = new FormData(form);
       const errorEl = form.querySelector('.form-error');
       const priceRaw = data.get('defaultPrice');
@@ -437,15 +441,19 @@ export function renderGroceryBuilderModule(container) {
         errorEl.classList.remove('hidden');
         return;
       }
-      const list = requireList();
-      setListItemQuantity(list.id, created.variant.id, quantity);
+      if (addToList) {
+        const list = requireList();
+        setListItemQuantity(list.id, created.variant.id, quantity);
+      }
       modal.close();
-      showToast(`"${created.product.name}" agregado al catálogo y a tu lista`);
+      showToast(addToList ? `"${created.product.name}" agregado al catálogo y a tu lista` : `"${created.product.name}" guardado en el catálogo`);
       view.search = '';
       view.categoryId = 'all';
       render();
       root.querySelector('.builder-search')?.focus();
-    });
+    }
+    form.addEventListener('submit', (event) => { event.preventDefault(); submitQuick(true); });
+    catalogOnly.addEventListener('click', () => submitQuick(false));
   }
 
   render();

@@ -75,8 +75,11 @@ prepare() {
   cp "$SCRIPT_DIR/mocks/state.mock.js" "$W/js/core/state.js"
   cp "$SCRIPT_DIR/mocks/minidom.mjs" "$SCRIPT_DIR/mocks/theme-dom.js" "$SCRIPT_DIR/mocks/rich-doc.mjs" "$W/"
   cp "$SCRIPT_DIR"/suites/*.mjs "$W/"
-  # migrateV7ToV8 extraida tal cual de storage.js
-  { awk '/^function migrateV7ToV8\(doc\) \{/,/^}/' "$ROOT/js/core/storage.js"; echo 'export { migrateV7ToV8 };'; } > "$W/migration.mjs"
+  # migrateV7ToV8 y migrateV8ToV9 extraidas tal cual de storage.js
+  { echo "import { defaultUnits } from './js/core/default-units.js';"
+    awk '/^function migrateV7ToV8\(doc\) \{/,/^}/' "$ROOT/js/core/storage.js"
+    awk '/^function migrateV8ToV9\(doc\) \{/,/^}/' "$ROOT/js/core/storage.js"
+    echo 'export { migrateV7ToV8, migrateV8ToV9 };'; } > "$W/migration.mjs"
   # theme: theme.js/events.js reales + State falso + theme-boot.js clasico
   mkdir -p "$W/theme/core"
   cp "$ROOT/js/core/theme.js" "$ROOT/js/core/events.js" "$W/theme/core/"
@@ -85,7 +88,7 @@ prepare() {
   cp "$SCRIPT_DIR/suites/theme.mjs" "$W/theme/"
   # sync: 60 copias aisladas de storage.js con localStorage/window/document inyectados
   mkdir -p "$W/sync"
-  cp "$ROOT/js/core/id.js" "$W/sync/id.js"
+  cp "$ROOT/js/core/id.js" "$ROOT/js/core/default-units.js" "$W/sync/"
   cp "$SCRIPT_DIR/mocks/supabase-fake.js" "$W/sync/supabaseClient.js"
   cp "$SCRIPT_DIR/suites/sync-storage.mjs" "$SCRIPT_DIR/suites/table-backend.mjs" "$SCRIPT_DIR/suites/table-storage.mjs" "$SCRIPT_DIR/suites/migrate-to-tables.mjs" "$SCRIPT_DIR/mocks/rich-doc.mjs" "$W/sync/"
   cp "$ROOT/js/core/table-mapping.js" "$ROOT/js/core/table-backend.js" "$ROOT/js/core/migrate-to-tables.js" "$W/sync/"

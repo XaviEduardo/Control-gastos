@@ -72,8 +72,17 @@ function remove(id) {
   State.setCollection(COLLECTION, all().filter((item) => item.id !== id));
 }
 
+// Quita varios items con UN solo setCollection. Devuelve cuántos quitó.
+function removeMany(ids) {
+  const set = new Set(ids);
+  const before = all();
+  const kept = before.filter((item) => !set.has(item.id));
+  if (kept.length !== before.length) State.setCollection(COLLECTION, kept);
+  return before.length - kept.length;
+}
+
 function removeByListId(groceryListId) {
   State.setCollection(COLLECTION, all().filter((item) => item.groceryListId !== groceryListId));
 }
 
-export default { getById, forList, create, createMany, restore, update, remove, removeByListId };
+export default { getById, forList, create, createMany, restore, update, remove, removeMany, removeByListId };

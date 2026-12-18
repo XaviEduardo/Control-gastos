@@ -1,10 +1,10 @@
 // Formato de presentación de ProductVariant (V2-1) — compartido entre Productos y Mi Lista
 // para no duplicar la misma lógica de armado de etiqueta en dos módulos.
 
-import { UNIT_OPTIONS } from './units.js';
+import { unitLabel as labelOfUnit } from './units.js';
 
 function unitLabel(value) {
-  return UNIT_OPTIONS.find((u) => u.value === value)?.label || value;
+  return labelOfUnit(value);
 }
 
 /** Etiqueta legible de una variante, ej. "Lala · 1.5 L · pieza". Si la variante no tiene marca

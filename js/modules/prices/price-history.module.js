@@ -16,12 +16,12 @@ import { showToast } from '../../components/toast.js';
 import { formatMoney } from '../../core/currency.js';
 import { formatDateShort, parseFlexibleDate } from '../../core/dates.js';
 import { escapeHtml } from '../../core/validators.js';
-import { UNIT_OPTIONS } from '../grocery/units.js';
+import { unitLabel as labelOfUnit } from '../grocery/units.js';
 import { openPriceForm } from './price-form.js';
 import { getChartPalette, getChartOptions } from '../../core/chart-theme.js';
 
 function unitLabel(value) {
-  return UNIT_OPTIONS.find((u) => u.value === value)?.label || value;
+  return labelOfUnit(value);
 }
 
 // V2-4: distingue de dónde vino cada registro — 'purchase' (generado automáticamente al

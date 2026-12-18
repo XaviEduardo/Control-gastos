@@ -15,7 +15,7 @@ import {
 export const PAGE_SIZE = 1000;
 export const UPSERT_BATCH = 500;
 const DELETE_BATCH = 100;
-const EXTRA_TABLES = ['storage_meta', 'units', 'payment_methods'];
+const EXTRA_TABLES = ['storage_meta', 'payment_methods'];
 
 // ---------- Errores ----------
 
@@ -258,7 +258,7 @@ export async function pushDiff(userId, prevSnapshot, nextDoc) {
 }
 
 /** Borra DEFINITIVAMENTE todas las filas del documento del usuario (hijos primero). Conserva
- * storage_meta, units y payment_methods. */
+ * storage_meta y payment_methods. */
 export async function deleteAllRows(userId) {
   await ensureSession(userId);
   await run(supabase.from(SETTINGS.table).delete().eq('user_id', userId));
@@ -267,17 +267,8 @@ export async function deleteAllRows(userId) {
   }
 }
 
-// ---------- Catálogos (units / payment_methods): se siembran en la migración ----------
-// Fuente actual: js/modules/grocery/units.js y UNIT_INFO de priceService.js (su edición en la
-// UI llega en la Fase 2; hoy solo se copian los valores vigentes).
-const UNIT_SEED = [
-  { code: 'kg', label: 'kg', dimension: 'mass', to_base_factor: 1, base_label: 'kg' },
-  { code: 'g', label: 'g', dimension: 'mass', to_base_factor: 0.001, base_label: 'kg' },
-  { code: 'l', label: 'L', dimension: 'volume', to_base_factor: 1, base_label: 'L' },
-  { code: 'ml', label: 'ml', dimension: 'volume', to_base_factor: 0.001, base_label: 'L' },
-  { code: 'pza', label: 'pza', dimension: 'piece', to_base_factor: 1, base_label: 'pza' },
-  { code: 'paquete', label: 'paquete', dimension: 'pack', to_base_factor: 1, base_label: 'paquete' },
-];
+// ---------- Catálogos (payment_methods): se siembran en la migración ----------
+// `units` ya es una colección del documento (unidades editables); no se siembra aparte.
 
 /** Métodos de pago distintos (sin distinguir mayúsculas) usados en gastos y plantillas. */
 export function distinctPaymentMethods(doc) {
@@ -292,15 +283,11 @@ export function distinctPaymentMethods(doc) {
 /** Siembra idempotente (ids deterministas): reintentar no duplica. */
 export async function seedCatalogs(userId, doc) {
   await ensureSession(userId);
-  const units = UNIT_SEED.map((u) => ({
-    id: derivedUuid(`${userId}|unit|${u.code}`), user_id: userId, ...u, status: 'active', extra: {}, deleted_at: null,
-  }));
   const methods = distinctPaymentMethods(doc).map((nameValue) => ({
     id: derivedUuid(`${userId}|pm|${nameValue.toLowerCase()}`), user_id: userId, name: nameValue, status: 'active', extra: {}, deleted_at: null,
   }));
-  await upsertRows('units', units, 'id');
   await upsertRows('payment_methods', methods, 'id');
-  return { units: units.length, paymentMethods: methods.length };
+  return { paymentMethods: methods.length };
 }
 
 // ---------- Resúmenes y verificación ----------

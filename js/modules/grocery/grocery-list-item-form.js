@@ -11,7 +11,7 @@ import { createCategoryRepository } from '../shared/category-repository.js';
 import { openModal } from '../../components/modal.js';
 import { showToast } from '../../components/toast.js';
 import { isRequired, isPositiveNumber, validate, escapeHtml } from '../../core/validators.js';
-import { UNIT_OPTIONS } from './units.js';
+import { unitOptionsHtml } from './units.js';
 import { formatVariantLabel } from './variant-format.js';
 
 const groceryCategoryRepo = createCategoryRepository('groceryCategories');
@@ -57,7 +57,7 @@ export function openGroceryItemForm({ list, onSaved }) {
       </div>
       <div>
         <label for="${formId}-unit">Unidad</label>
-        <select id="${formId}-unit" name="unit">${UNIT_OPTIONS.map((u) => `<option value="${u.value}">${u.label}</option>`).join('')}</select>
+        <select id="${formId}-unit" name="unit">${unitOptionsHtml('', variantsByProduct.flatMap(({ variants }) => variants.map((v) => v.purchaseUnit)))}</select>
       </div>
     </div>
     <div>
