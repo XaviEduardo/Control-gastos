@@ -16,7 +16,8 @@
 #
 # Suites: finance-recurrence (TZ: America/New_York, America/Mexico_City, UTC, Australia/Sydney),
 #   movement-series (mismas TZ), movements-view (mismas TZ), migration-v8, grocery-catalog, grocery-builder-shopping,
-#   grocery-builder-shopping-ui, ui-components, theme, sync-storage, auth-sw,
+#   grocery-builder-shopping-ui, ui-components, theme, sync-storage, table-mapping, table-backend,
+#   table-storage, migrate-to-tables, auth-sw,
 #   palettes-contrast (python3, lee css/), check-static (tests/check-static.sh).
 # Variables: JSC=<ruta de jsc> para sobreescribir; VERBOSE=1 imprime la salida completa de cada suite.
 
@@ -40,6 +41,10 @@ grocery-builder-shopping-ui|.|grocery-builder-shopping-ui.mjs|-
 ui-components|.|ui-components.mjs|-
 theme|theme|theme.mjs|-
 sync-storage|sync|sync-storage.mjs|-
+table-mapping|.|table-mapping.mjs|-
+table-backend|sync|table-backend.mjs|-
+table-storage|sync|table-storage.mjs|-
+migrate-to-tables|sync|migrate-to-tables.mjs|-
 auth-sw|.|auth-sw.mjs|-
 "
 EXTRA="palettes-contrast check-static"
@@ -68,7 +73,7 @@ prepare() {
   cp "$ROOT/sw.js" "$W/sw.js"
   rm -rf "$W/js/vendor"
   cp "$SCRIPT_DIR/mocks/state.mock.js" "$W/js/core/state.js"
-  cp "$SCRIPT_DIR/mocks/minidom.mjs" "$SCRIPT_DIR/mocks/theme-dom.js" "$W/"
+  cp "$SCRIPT_DIR/mocks/minidom.mjs" "$SCRIPT_DIR/mocks/theme-dom.js" "$SCRIPT_DIR/mocks/rich-doc.mjs" "$W/"
   cp "$SCRIPT_DIR"/suites/*.mjs "$W/"
   # migrateV7ToV8 extraida tal cual de storage.js
   { awk '/^function migrateV7ToV8\(doc\) \{/,/^}/' "$ROOT/js/core/storage.js"; echo 'export { migrateV7ToV8 };'; } > "$W/migration.mjs"
@@ -82,7 +87,9 @@ prepare() {
   mkdir -p "$W/sync"
   cp "$ROOT/js/core/id.js" "$W/sync/id.js"
   cp "$SCRIPT_DIR/mocks/supabase-fake.js" "$W/sync/supabaseClient.js"
-  cp "$SCRIPT_DIR/suites/sync-storage.mjs" "$W/sync/"
+  cp "$SCRIPT_DIR/suites/sync-storage.mjs" "$SCRIPT_DIR/suites/table-backend.mjs" "$SCRIPT_DIR/suites/table-storage.mjs" "$SCRIPT_DIR/suites/migrate-to-tables.mjs" "$SCRIPT_DIR/mocks/rich-doc.mjs" "$W/sync/"
+  cp "$ROOT/js/core/table-mapping.js" "$ROOT/js/core/table-backend.js" "$ROOT/js/core/migrate-to-tables.js" "$W/sync/"
+  cp "$ROOT/supabase/schema-tables.sql" "$W/schema-tables.sql"
   local n
   for n in $(seq 1 60); do
     { echo "const __ctx = globalThis.__ctx[$n]; const __ls = __ctx.ls; const __win = __ctx.win; const __doc = __ctx.doc;"

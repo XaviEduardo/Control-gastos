@@ -8,7 +8,8 @@
 import State from '../../core/state.js';
 import StorageService from '../../core/storage.js';
 import { setCurrency } from '../../core/currency.js';
-import { signOut } from '../../core/auth.js';
+import { signOut, getSession } from '../../core/auth.js';
+import { migrateToTables, revertToJson } from '../../core/migrate-to-tables.js';
 import {
   PALETTES, getAppearance, setMode, setPalette,
 } from '../../core/theme.js';
@@ -69,7 +70,7 @@ export function renderSettingsModule(container) {
     const sections = {
       Preferencias: [renderPreferencesSection, renderAppearanceSection, renderRemindersSection],
       Catálogos: [renderGrocerySection, () => renderMovementTemplatesSection({ onChange: render })],
-      'Datos y cuenta': [renderAccountSection, renderBackupSection, renderDataSection, renderResetSection],
+      'Datos y cuenta': [renderAccountSection, renderBackupSection, renderStorageModeSection, renderDataSection, renderResetSection],
     };
     const switcher = document.createElement('div');
     switcher.className = 'filter-switch mb-md';
@@ -484,6 +485,89 @@ export function renderSettingsModule(container) {
     // La recarga debe traer la versión más reciente de la app (ver js/core/app-refresh.js).
     await refreshAppShell();
     setTimeout(() => window.location.reload(), 700);
+  }
+
+  // ---------- Almacenamiento: documento JSON o tablas ----------
+  // La migración vive en core/migrate-to-tables.js (verifica antes de cambiar el modo). Aquí solo
+  // se guía al usuario: respaldo descargado -> confirmación -> progreso -> resultado.
+
+  let storageBusy = false;
+
+  async function showStorageFailure(result) {
+    const details = (result.details || []).slice(0, 8).map((d) => `<li>${escapeHtml(d)}</li>`).join('');
+    await confirmDialog({
+      title: 'No se cambió el modo de almacenamiento',
+      message: `${escapeHtml(result.message)}${details ? `</p><ul>${details}</ul><p>` : ''}`,
+      confirmText: 'Entendido',
+      cancelText: 'Cerrar',
+    });
+  }
+
+  async function runStorageSwitch(toTables) {
+    if (storageBusy) return;
+    const confirmed = await confirmDialog(toTables ? {
+      title: 'Migrar a tablas',
+      message: 'Se descargará un respaldo de tus datos y luego se copiarán a tablas de la base de datos, verificando conteos y sumas. Tu documento actual no se borra. Antes debes haber ejecutado supabase/schema-tables.sql en el SQL Editor de Supabase. No edites datos mientras dura el proceso.',
+      confirmText: 'Descargar respaldo y migrar',
+    } : {
+      title: 'Volver al modo JSON',
+      message: 'Se reconstruirá tu documento JSON desde las tablas, se verificará y se usará de nuevo como fuente de datos. Las tablas se conservan.',
+      confirmText: 'Volver al modo JSON',
+    });
+    if (!confirmed) return;
+    storageBusy = true;
+    try {
+      const session = await getSession();
+      const userId = session?.user?.id;
+      if (!userId) {
+        showToast('No hay una sesión activa.', { type: 'error' });
+        return;
+      }
+      // Sin respaldo generado no se avanza (migrateToTables lo exige).
+      const backupDownloaded = toTables ? exportBackup() === true : true;
+      const onProgress = (message) => showToast(message);
+      const result = toTables
+        ? await migrateToTables({ storage: StorageService, userId, backupDownloaded, onProgress })
+        : await revertToJson({ storage: StorageService, userId, onProgress });
+      if (!result.ok) {
+        await showStorageFailure(result);
+        return;
+      }
+      showToast(toTables ? 'Migración verificada. Recargando la aplicación…' : 'Modo JSON restaurado. Recargando la aplicación…');
+      await refreshAppShell();
+      setTimeout(() => window.location.reload(), 900);
+    } finally {
+      storageBusy = false;
+    }
+  }
+
+  function renderStorageModeSection() {
+    const tables = StorageService.getStorageMode() === 'tables';
+    const info = document.createElement('div');
+    info.className = 'settings-row';
+    info.innerHTML = `
+      <span class="kpi-card__icon">${iconMarkup('bar-chart', { size: 18 })}</span>
+      <span class="settings-row__body">
+        <span class="settings-row__title">Modo de almacenamiento</span>
+        <span class="settings-row__subtitle">${tables
+          ? 'Tablas de base de datos: cada ingreso, gasto y precio es una fila con integridad y seguridad por usuario.'
+          : 'Documento JSON: todos tus datos viven en una sola fila de la nube.'}</span>
+      </span>
+    `;
+    const action = tables
+      ? settingsActionRow({
+        icon: 'arrow-down-right',
+        title: 'Volver al modo JSON',
+        subtitle: 'Reconstruye y verifica el documento desde las tablas',
+        onAction: () => runStorageSwitch(false),
+      })
+      : settingsActionRow({
+        icon: 'arrow-up-right',
+        title: 'Migrar a tablas',
+        subtitle: 'Descarga un respaldo, copia a tablas y verifica antes de cambiar',
+        onAction: () => runStorageSwitch(true),
+      });
+    return renderSection('Almacenamiento', [info, action]);
   }
 
   // ---------- Restablecer ----------

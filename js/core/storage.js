@@ -18,14 +18,28 @@
 // - load() ya no pisa cambios offline (dirty) con la nube ni sube la caché cuando la lectura
 //   remota falla.
 // - Subidas con debounce (coalesce): N cambios rápidos = 1 subida del documento más reciente.
+//
+// Modo TABLAS (Fase 1 "de documento JSON a tablas", ver supabase/schema-tables.sql): si
+// `storage_meta.storage_mode = 'tables'`, la nube son tablas relacionales por usuario (RLS) y no
+// la fila JSON de `app_data`. Todo lo demás se conserva: el documento en memoria, State, la caché
+// local, las migraciones v1→v8, los eventos de sync. Diferencias solo en el transporte:
+// - Cada escritura calcula (por id, contra una foto del último estado) qué filas cambiaron y las
+//   anota en un OUTBOX persistido por usuario (`control-gastos:outbox:<userId>`); se suben con
+//   upsert idempotente por lotes y sobreviven a recargas/falta de red. No hay conflictos de
+//   documento: por fila gana la última escritura (updated_at del servidor).
+// - load() empuja el outbox ANTES de leer las tablas. Sin tablas o sin fila en storage_meta el
+//   modo es JSON y todo el código de arriba se comporta exactamente como antes.
 
 import { generateId } from './id.js';
 import { emit } from './events.js';
 import { supabase } from './supabaseClient.js';
+import * as TableBackend from './table-backend.js';
 
 const STORAGE_KEY = 'control-gastos:data';
 const LEGACY_STORAGE_KEY = STORAGE_KEY;
 const META_KEY_PREFIX = 'control-gastos:meta';
+const MODE_KEY_PREFIX = 'control-gastos:mode';
+const OUTBOX_KEY_PREFIX = 'control-gastos:outbox';
 const CONFLICT_KEY_PREFIX = 'control-gastos:conflict';
 const CURRENT_VERSION = 8;
 const UPLOAD_DEBOUNCE_MS = 1500;
@@ -69,6 +83,14 @@ function scopedStorageKey(userId = currentUserId) {
 
 function metaStorageKey(userId = currentUserId) {
   return `${META_KEY_PREFIX}:${userId || 'anonymous'}`;
+}
+
+function modeStorageKey(userId = currentUserId) {
+  return `${MODE_KEY_PREFIX}:${userId || 'anonymous'}`;
+}
+
+function outboxStorageKey(userId = currentUserId) {
+  return `${OUTBOX_KEY_PREFIX}:${userId || 'anonymous'}`;
 }
 
 function conflictKeyPrefix(userId = currentUserId) {
@@ -189,6 +211,90 @@ function persistMeta(partial) {
     reportLocalWrite(false, error);
     return false;
   }
+}
+
+// ---------- Modo de almacenamiento y outbox (modo tablas) ----------
+// Modo conocido por este dispositivo ('json' por defecto): permite arrancar sin red en el mismo
+// modo que la última vez. Se actualiza solo con una lectura exitosa de storage_meta.
+let storageMode = 'json';
+// Foto del último estado visto (id → texto canónico por colección) para calcular filas cambiadas.
+let snapshot = null;
+// Cambios pendientes de subir: { items: { colección: { id: marca } }, settings: marca|false }.
+let outbox = TableBackend.emptyChanges();
+let outboxSeq = 0;
+let tablesPending = false;
+let needsVersionWrite = false;
+let lastRemoteCheckAt = 0;
+const REMOTE_CHECK_MIN_MS = 15000;
+
+function readCachedMode() {
+  try {
+    return localStorage.getItem(modeStorageKey()) === 'tables' ? 'tables' : 'json';
+  } catch {
+    return 'json';
+  }
+}
+
+function writeCachedMode(mode) {
+  try {
+    localStorage.setItem(modeStorageKey(), mode);
+  } catch (error) {
+    console.error('StorageService: no se pudo guardar el modo de almacenamiento', error);
+  }
+}
+
+function readOutbox() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(outboxStorageKey()) || 'null');
+    if (parsed && typeof parsed === 'object' && parsed.items && typeof parsed.items === 'object') {
+      return { items: parsed.items, settings: parsed.settings || false };
+    }
+  } catch (error) {
+    console.error('StorageService: no se pudo leer el outbox', error);
+  }
+  return TableBackend.emptyChanges();
+}
+
+function persistOutbox() {
+  // Pestaña desactualizada: el outbox guardado es de otra pestaña; no se pisa.
+  if (stale) return true;
+  try {
+    if (TableBackend.countChanges(outbox) === 0) localStorage.removeItem(outboxStorageKey());
+    else localStorage.setItem(outboxStorageKey(), JSON.stringify(outbox));
+    return true;
+  } catch (error) {
+    console.error('StorageService: no se pudo guardar el outbox', error);
+    reportLocalWrite(false, error);
+    return false;
+  }
+}
+
+function resetOutbox(userId = currentUserId) {
+  outbox = TableBackend.emptyChanges();
+  try {
+    localStorage.removeItem(outboxStorageKey(userId));
+  } catch (error) {
+    console.error('StorageService: no se pudo eliminar el outbox', error);
+  }
+}
+
+function addToOutbox(changes) {
+  outboxSeq = Math.max(outboxSeq + 1, Date.now());
+  Object.entries(changes.items || {}).forEach(([key, ops]) => {
+    outbox.items[key] = outbox.items[key] || {};
+    Object.keys(ops).forEach((id) => { outbox.items[key][id] = outboxSeq; });
+  });
+  if (changes.settings) outbox.settings = outboxSeq;
+}
+
+function removeSentFromOutbox(sent) {
+  Object.entries(sent.items || {}).forEach(([key, ops]) => {
+    Object.entries(ops).forEach(([id, mark]) => {
+      if (outbox.items[key] && outbox.items[key][id] === mark) delete outbox.items[key][id];
+    });
+    if (outbox.items[key] && Object.keys(outbox.items[key]).length === 0) delete outbox.items[key];
+  });
+  if (sent.settings && outbox.settings === sent.settings) outbox.settings = false;
 }
 
 function removeMetaAndConflictCopies(userId) {
@@ -517,13 +623,14 @@ function cacheChangedElsewhere() {
 }
 
 function pendingCount() {
-  return pendingRemoteOperations + (debounceTimer || pendingJson !== null ? 1 : 0);
+  return pendingRemoteOperations + (debounceTimer || pendingJson !== null || tablesPending ? 1 : 0);
 }
 
 function stopUploads() {
   if (debounceTimer) clearTimeout(debounceTimer);
   debounceTimer = null;
   pendingJson = null;
+  tablesPending = false;
 }
 
 function settleQueue(error) {
@@ -536,7 +643,7 @@ function settleQueue(error) {
     return;
   }
   if (pendingCount() === 0) {
-    persistMeta({ dirty: false });
+    persistMeta({ dirty: storageMode === 'tables' && TableBackend.countChanges(outbox) > 0 });
     lastNotifiedError = null;
     setSyncStatus({ state: 'synced', pending: 0, lastSyncedAt: new Date().toISOString(), lastError: null });
   } else {
@@ -589,9 +696,32 @@ async function uploadJson(json, userId, retried = false) {
   }
 }
 
+/** Modo tablas: sube el outbox (filas nuevas/modificadas/eliminadas) leyendo los valores de
+ * `source` (por defecto el documento en memoria). Solo quita del outbox lo enviado y no vuelto a
+ * modificar durante la subida. Un error deja el outbox intacto (se reintenta). */
+async function uploadTables(userId, source = doc) {
+  if (userId !== currentUserId || !canUpload() || !source) return 'skipped';
+  const sent = JSON.parse(JSON.stringify(outbox));
+  if (TableBackend.countChanges(sent) === 0 && !needsVersionWrite) return 'empty';
+  if (TableBackend.countChanges(sent) > 0) await TableBackend.pushChanges(userId, sent, source);
+  if (needsVersionWrite) {
+    await TableBackend.writeMeta(userId, { storage_mode: 'tables', doc_version: CURRENT_VERSION });
+    needsVersionWrite = false;
+  }
+  removeSentFromOutbox(sent);
+  persistOutbox();
+  return 'uploaded';
+}
+
 /** Encola YA el documento pendiente (si hay) y devuelve una promesa que nunca rechaza. */
 function flushPending() {
   if (debounceTimer) { clearTimeout(debounceTimer); debounceTimer = null; }
+  if (storageMode === 'tables') {
+    if (!tablesPending || !canUpload()) return remoteWriteQueue;
+    tablesPending = false;
+    const tablesUser = currentUserId;
+    return enqueueRemote(() => uploadTables(tablesUser)).catch(() => {});
+  }
   if (pendingJson === null || !canUpload()) return remoteWriteQueue;
   const json = pendingJson;
   const userId = currentUserId;
@@ -611,14 +741,14 @@ function scheduleUpload() {
 
 function deleteRemote() {
   const userId = currentUserId;
-  return enqueueRemote(() => deleteRemoteNow(userId));
+  return enqueueRemote(() => (storageMode === 'tables' ? TableBackend.deleteAllRows(userId) : deleteRemoteNow(userId)));
 }
 
 // Firma síncrona preservada (State.setCollection/setSettings, init(), clear() no esperan una
 // promesa): la caché local y la bandera `dirty` se escriben de inmediato; la nube se sincroniza
 // en segundo plano tras UPLOAD_DEBOUNCE_MS de inactividad. El JSON se serializa UNA vez y esa
 // instantánea es la que se sube, así un reset que reasigna `doc` no altera una subida pendiente.
-function writeRaw(document) {
+function writeRaw(document, only = null) {
   if (frozen) return true;
   if (!stale && cacheChangedElsewhere()) markStale();
   if (stale) {
@@ -634,6 +764,21 @@ function writeRaw(document) {
   }
   knownCacheStamp = document?.lastUpdated ?? null;
   const ok = writeLocalJson(json);
+  if (storageMode === 'tables') {
+    // Filas cambiadas por id contra la foto del último estado → outbox persistido → subida.
+    snapshot = snapshot || TableBackend.makeSnapshot({});
+    addToOutbox(TableBackend.advanceSnapshot(snapshot, document, only));
+    persistOutbox();
+    const hasChanges = TableBackend.countChanges(outbox) > 0;
+    persistMeta({ dirty: hasChanges, seedOnly: false });
+    if (canUpload() && (hasChanges || needsVersionWrite)) {
+      tablesPending = true;
+      scheduleUpload();
+    } else {
+      setSyncStatus({});
+    }
+    return ok;
+  }
   persistMeta({ dirty: true, seedOnly: false });
   if (canUpload()) {
     pendingJson = json;
@@ -649,11 +794,34 @@ function writeRaw(document) {
 
 function retryUpload() {
   if (!doc || !meta.dirty || !canUpload() || pendingRemoteOperations > 0) return;
-  if (pendingJson === null) pendingJson = JSON.stringify(doc);
+  if (storageMode === 'tables') tablesPending = true;
+  else if (pendingJson === null) pendingJson = JSON.stringify(doc);
   flushPending();
 }
 
+// Modo tablas: ¿otro dispositivo cambió filas? Lee las tablas y compara con el documento en
+// memoria; solo avisa (la UI pide recargar), nunca reemplaza el estado en caliente.
+async function checkRemoteChangesTables(force = false) {
+  if (!currentUserId || !doc || meta.dirty || !canUpload() || pendingCount() > 0) return;
+  const now = Date.now();
+  if (!force && now - lastRemoteCheckAt < REMOTE_CHECK_MIN_MS) return;
+  lastRemoteCheckAt = now;
+  try {
+    const remote = await TableBackend.loadAll(currentUserId);
+    if (meta.dirty || pendingCount() > 0 || frozen || stale) return; // cambió mientras se consultaba
+    const changed = !remote.empty && TableBackend.compareDocuments(doc, remote.doc).length > 0;
+    if (changed) emit('sync:remote-changed', { source: 'device' });
+    else if (syncStatus.state === 'offline' || syncStatus.state === 'error') {
+      lastNotifiedError = null;
+      setSyncStatus({ state: 'synced', lastError: null });
+    }
+  } catch (error) {
+    if (isAuthError(error)) markSyncError(error);
+  }
+}
+
 async function checkRemoteChanges() {
+  if (storageMode === 'tables') { await checkRemoteChangesTables(); return; }
   if (!currentUserId || !doc || meta.dirty || !canUpload() || pendingCount() > 0) return;
   try {
     const remoteAt = await readRemoteUpdatedAt(currentUserId);
@@ -672,6 +840,14 @@ async function checkRemoteChanges() {
 
 function onResume() {
   if (!currentUserId || !doc) return;
+  if (storageMode === 'tables') {
+    // Primero se empuja lo pendiente y después se lee (nunca al revés).
+    (async () => {
+      if (meta.dirty) { retryUpload(); await remoteWriteQueue; }
+      await checkRemoteChangesTables();
+    })();
+    return;
+  }
   if (meta.dirty) retryUpload();
   else checkRemoteChanges();
 }
@@ -906,6 +1082,97 @@ let doc = null;
 // sin haber confirmado que la nube está vacía.
 let lastLoadRemoteFailed = false;
 
+// Lee `storage_meta` para decidir el modo. Sin tabla (relation does not exist/404), sin fila o
+// con storage_mode='json' → modo JSON. Ante un fallo de red/sesión se conserva el último modo
+// conocido en este dispositivo (nunca se adivina). No emite eventos de sync.
+async function detectMode() {
+  storageMode = readCachedMode();
+  if (!currentUserId || authLost) return storageMode;
+  try {
+    const row = await TableBackend.readMeta(currentUserId);
+    storageMode = row && row.storage_mode === 'tables' ? 'tables' : 'json';
+    writeCachedMode(storageMode);
+  } catch (error) {
+    if (error?.isMissingRelation) {
+      storageMode = 'json';
+      writeCachedMode(storageMode);
+    }
+  }
+  return storageMode;
+}
+
+/** load() en modo tablas: empuja el outbox pendiente, lee las tablas y ensambla el documento. */
+async function loadTables(switchedFromJson) {
+  conflict = null;
+  meta = readMeta();
+  outbox = readOutbox();
+  let cached = readLocalCache();
+  if (switchedFromJson) {
+    // Este dispositivo venía del modo JSON (otro dispositivo migró): su caché no sirve de base,
+    // pero si tenía cambios sin subir se conserva una copia antes de descartarla.
+    if (cached && meta.dirty) saveConflictCopy(`${conflictKeyPrefix()}${Date.now()}`, 'dispositivo', cached, cached.lastUpdated);
+    cached = null;
+    resetOutbox();
+    persistMeta({ ...defaultMeta() });
+  }
+  lastLoadRemoteFailed = false;
+  let remote = null;
+  if (currentUserId && !authLost) {
+    try {
+      if (cached && !meta.seedOnly && TableBackend.countChanges(outbox) > 0) {
+        await enqueueRemote(() => uploadTables(currentUserId, cached));
+      }
+      remote = await TableBackend.loadAll(currentUserId);
+    } catch (error) {
+      lastLoadRemoteFailed = true;
+      console.error('StorageService: no se pudieron leer las tablas, se usa la caché local', error);
+      markSyncError(error);
+    }
+  } else {
+    lastLoadRemoteFailed = Boolean(currentUserId);
+  }
+
+  let raw = null;
+  let upload = false;
+  snapshot = TableBackend.makeSnapshot({});
+  if (lastLoadRemoteFailed || !currentUserId) {
+    raw = cached; // nunca se sube en este caso
+    if (raw) snapshot = TableBackend.makeSnapshot(raw);
+  } else if (!remote.empty) {
+    raw = { ...remote.doc, version: remote.doc.version ?? CURRENT_VERSION };
+    snapshot = TableBackend.makeSnapshot(raw);
+    persistMeta({ dirty: TableBackend.countChanges(outbox) > 0, forceNext: false, seedOnly: false, attempts: [] });
+  } else if (cached) {
+    // Tablas vacías (nube confirmada) y caché local: se conserva el dato local y se sube completo.
+    raw = cached;
+    upload = true;
+  }
+  if (!raw) {
+    persistMeta({ dirty: false });
+    doc = null;
+    installLifecycleHandlers();
+    return null;
+  }
+
+  const migrated = migrate(raw);
+  doc = migrated;
+  const changedByMigration = migrated.version !== raw.version;
+  needsVersionWrite = !lastLoadRemoteFailed && Boolean(currentUserId) && (changedByMigration || remote?.doc.version !== CURRENT_VERSION);
+  if (lastLoadRemoteFailed || !currentUserId) {
+    if (changedByMigration) writeRaw(migrated);
+  } else if (upload || changedByMigration || needsVersionWrite) {
+    writeRaw(migrated);
+    flushPending();
+  } else {
+    writeLocalCache(migrated);
+    lastNotifiedError = null;
+    setSyncStatus({ state: 'synced', pending: 0, lastSyncedAt: new Date().toISOString(), lastError: null });
+  }
+  knownCacheStamp = doc?.lastUpdated ?? null;
+  installLifecycleHandlers();
+  return doc;
+}
+
 const StorageService = {
   /** Fase 1 Supabase: debe llamarse (app.js, tras un login exitoso) antes de load()/init() —
    * fija de qué usuario leer/escribir en la tabla `app_data`. Sin esto, load()/init() solo
@@ -928,6 +1195,12 @@ const StorageService = {
     };
     migrateLegacyLocalCache(currentUserId);
     meta = readMeta();
+    storageMode = readCachedMode();
+    outbox = readOutbox();
+    snapshot = null;
+    tablesPending = false;
+    needsVersionWrite = false;
+    lastRemoteCheckAt = 0;
   },
 
   /** Carga el documento combinando nube + caché local + metadatos (ver encabezado):
@@ -939,6 +1212,10 @@ const StorageService = {
    * Si `migrate()` transformó el documento, el resultado se persiste (evita re-migrar y generar
    * ids nuevos en cada carga). */
   async load() {
+    const previousMode = readCachedMode();
+    await detectMode();
+    if (storageMode === 'tables') return loadTables(previousMode === 'json');
+    if (previousMode === 'tables') resetOutbox(); // volvió al modo JSON (otro dispositivo)
     conflict = null;
     meta = readMeta();
     const cached = readLocalCache();
@@ -1060,7 +1337,7 @@ const StorageService = {
     if (!doc) doc = emptyDocument();
     doc[collection] = data;
     doc.lastUpdated = new Date().toISOString();
-    return writeRaw(doc);
+    return writeRaw(doc, [collection]);
   },
 
   getSettings() {
@@ -1071,7 +1348,7 @@ const StorageService = {
     if (!doc) doc = emptyDocument();
     doc.settings = { ...doc.settings, ...partial };
     doc.lastUpdated = new Date().toISOString();
-    return writeRaw(doc);
+    return writeRaw(doc, ['settings']);
   },
 
   save() {
@@ -1107,6 +1384,8 @@ const StorageService = {
     frozen = true; // la UI recarga enseguida para volver a sembrar
     conflict = null;
     doc = emptyDocument();
+    snapshot = null;
+    resetOutbox(userId);
     removeLocalCache();
     // Tras settleQueue (que pudo re-crear la meta): el próximo load() trata esta instalación
     // como nueva (sin base ni cambios).
@@ -1204,6 +1483,48 @@ const StorageService = {
   handleSessionEnded() {
     if (authLost) return;
     markSyncError(syncError('La sesión terminó.', { isAuthError: true }));
+  },
+
+  /** 'json' (fila única en app_data) o 'tables' (tablas relacionales). */
+  getStorageMode() {
+    return storageMode;
+  },
+
+  /** Antes de cambiar de modo (core/migrate-to-tables.js): sube lo pendiente y exige un estado
+   * consolidado. Devuelve { ok, code, doc, mode }; `code`: no-user | no-doc | stale | conflict |
+   * auth | pending. */
+  async prepareModeSwitch() {
+    if (!currentUserId) return { ok: false, code: 'no-user' };
+    if (!doc) return { ok: false, code: 'no-doc' };
+    await this.flush();
+    let code = null;
+    if (stale) code = 'stale';
+    else if (conflict) code = 'conflict';
+    else if (authLost) code = 'auth';
+    else if (meta.dirty || pendingCount() > 0) code = 'pending';
+    if (code) return { ok: false, code };
+    return { ok: true, doc: this.exportData(), mode: storageMode };
+  },
+
+  /** Tras cambiar `storage_mode` en la nube: este dispositivo deja de escribir y descarta caché,
+   * metadatos y outbox (el estado vigente se vuelve a leer del nuevo origen). Quien llama debe
+   * recargar la app. */
+  completeModeSwitch(mode) {
+    stopUploads();
+    frozen = true;
+    storageMode = mode === 'tables' ? 'tables' : 'json';
+    writeCachedMode(storageMode);
+    resetOutbox();
+    snapshot = null;
+    removeLocalCache();
+    try {
+      localStorage.removeItem(metaStorageKey());
+    } catch (error) {
+      console.error('StorageService: no se pudieron eliminar los metadatos', error);
+    }
+    meta = defaultMeta();
+    setSyncStatus({ state: 'synced', pending: 0, lastError: null });
+    return true;
   },
 
   getLastUpdated() {

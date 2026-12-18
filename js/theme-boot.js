@@ -26,7 +26,7 @@
     oceano: ['#0369A1', '#0A1118'],
     atardecer: ['#C2410C', '#14100D'],
     violeta: ['#7C3AED', '#100D16'],
-    grafito: ['#334155', '#0B0D10']
+    grafito: ['#674837', '#0B0D10']
   };
 
   var root = document.documentElement;

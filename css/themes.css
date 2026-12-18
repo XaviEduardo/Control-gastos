@@ -306,12 +306,12 @@
 
 /* ---------- Grafito ---------- */
 :root[data-palette="grafito"] {
-  --color-primary: #334155;
-  --color-primary-hover: #1E293B;
-  --color-primary-soft: #EEF1F5;
-  --color-primary-strong: #0F172A;
+  --color-primary: #674837;
+  --color-primary-hover: #5A3A27;
+  --color-primary-soft: #F4EEE1;
+  --color-primary-strong: #512F1D;
   --color-on-primary: #FFFFFF;
-  --color-focus: #475569;
+  --color-focus: #735443;
   --color-accent: #B45309;
   --color-bg: #F5F6F7;
   --color-surface: #FFFFFF;
@@ -321,8 +321,8 @@
   --color-text: #111418;
   --color-text-secondary: #444B55;
   --color-text-muted: #626974;
-  --color-info: #334155;
-  --color-info-soft: #EEF1F5;
+  --color-info: #674837;
+  --color-info-soft: #F4EEE1;
   --chart-5: #B45309;
   --chart-6: #0E7490;
   --chart-7: #7C3AED;
@@ -330,12 +330,12 @@
 }
 @media (prefers-color-scheme: dark) {
   :root[data-palette="grafito"]:not([data-theme="light"]) {
-    --color-primary: #CBD5E1;
-    --color-primary-hover: #E2E8F0;
-    --color-primary-soft: rgba(203, 213, 225, 0.12);
-    --color-primary-strong: #1E293B;
+    --color-primary: #DECC95;
+    --color-primary-hover: #ECD89E;
+    --color-primary-soft: rgba(222, 204, 149, 0.12);
+    --color-primary-strong: #422E29;
     --color-on-primary: #0B0D10;
-    --color-focus: #E2E8F0;
+    --color-focus: #ECD89E;
     --color-accent: #FBBF24;
     --color-bg: #0B0D10;
     --color-surface: #15181C;
@@ -345,8 +345,8 @@
     --color-text: #F1F3F5;
     --color-text-secondary: #B4BAC2;
     --color-text-muted: #8F96A0;
-    --color-info: #CBD5E1;
-    --color-info-soft: rgba(203, 213, 225, 0.12);
+    --color-info: #DECC95;
+    --color-info-soft: rgba(222, 204, 149, 0.12);
     --chart-5: #FBBF24;
     --chart-6: #22D3EE;
     --chart-7: #A78BFA;
@@ -354,12 +354,12 @@
   }
 }
 :root[data-palette="grafito"][data-theme="dark"] {
-  --color-primary: #CBD5E1;
-  --color-primary-hover: #E2E8F0;
-  --color-primary-soft: rgba(203, 213, 225, 0.12);
-  --color-primary-strong: #1E293B;
+  --color-primary: #DECC95;
+  --color-primary-hover: #ECD89E;
+  --color-primary-soft: rgba(222, 204, 149, 0.12);
+  --color-primary-strong: #422E29;
   --color-on-primary: #0B0D10;
-  --color-focus: #E2E8F0;
+  --color-focus: #ECD89E;
   --color-accent: #FBBF24;
   --color-bg: #0B0D10;
   --color-surface: #15181C;
@@ -369,8 +369,8 @@
   --color-text: #F1F3F5;
   --color-text-secondary: #B4BAC2;
   --color-text-muted: #8F96A0;
-  --color-info: #CBD5E1;
-  --color-info-soft: rgba(203, 213, 225, 0.12);
+  --color-info: #DECC95;
+  --color-info-soft: rgba(222, 204, 149, 0.12);
   --chart-5: #FBBF24;
   --chart-6: #22D3EE;
   --chart-7: #A78BFA;

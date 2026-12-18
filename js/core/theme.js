@@ -35,7 +35,7 @@ export const PALETTES = [
   { id: 'oceano', name: 'Océano', light: { primary: '#0369A1', accent: '#0F766E', bg: '#F3F7FA', surface: '#FFFFFF', text: '#0E1822', strong: '#0C2D48' }, dark: { primary: '#38BDF8', accent: '#2DD4BF', bg: '#0A1118', surface: '#111B24', text: '#EAF3FA', strong: '#0C3B5E' } },
   { id: 'atardecer', name: 'Atardecer', light: { primary: '#C2410C', accent: '#BE185D', bg: '#FBF7F4', surface: '#FFFFFF', text: '#1C1410', strong: '#431407' }, dark: { primary: '#FB923C', accent: '#F472B6', bg: '#14100D', surface: '#1E1814', text: '#F8F0EA', strong: '#7C2D12' } },
   { id: 'violeta', name: 'Violeta', light: { primary: '#7C3AED', accent: '#BE185D', bg: '#F8F6FC', surface: '#FFFFFF', text: '#18131F', strong: '#2E1065' }, dark: { primary: '#A78BFA', accent: '#F472B6', bg: '#100D16', surface: '#18141F', text: '#F3EFFA', strong: '#4C1D95' } },
-  { id: 'grafito', name: 'Grafito', light: { primary: '#334155', accent: '#B45309', bg: '#F5F6F7', surface: '#FFFFFF', text: '#111418', strong: '#0F172A' }, dark: { primary: '#CBD5E1', accent: '#FBBF24', bg: '#0B0D10', surface: '#15181C', text: '#F1F3F5', strong: '#1E293B' } },
+  { id: 'grafito', name: 'Grafito', light: { primary: '#674837', accent: '#B45309', bg: '#F5F6F7', surface: '#FFFFFF', text: '#111418', strong: '#512F1D' }, dark: { primary: '#DECC95', accent: '#FBBF24', bg: '#0B0D10', surface: '#15181C', text: '#F1F3F5', strong: '#422E29' } },
 ];
 
 const PALETTE_IDS = new Set(PALETTES.map((p) => p.id));
