@@ -87,7 +87,7 @@ function renderShopping() {
   link.className = 'card overview-shopping';
   link.href = total ? '#/mandado/lista' : '#/mandado/armar';
   const status = pending === 1 ? '1 producto pendiente' : `${pending} productos pendientes`;
-  const label = total ? pending ? status : 'Terminar compra' : 'Armar mandado';
+  const label = total ? pending ? status : 'Terminar compra' : 'Agregar productos';
   const detail = total
     ? [list.name, estimatedTotal > 0 ? `Total estimado ${formatMoney(estimatedTotal)}` : ''].filter(Boolean).join(' · ')
     : 'Elige productos para tu lista';

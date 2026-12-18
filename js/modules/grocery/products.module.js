@@ -3,6 +3,7 @@
 // (Product + primera variante, vía groceryListBuilderService) y la lista muestra una fila por
 // producto con su variante principal. Ningún cálculo financiero vive aquí.
 
+import State from '../../core/state.js';
 import ProductRepository from './product.repository.js';
 import ProductVariantRepository from './product-variant.repository.js';
 import StoreChainRepository from '../stores/store-chain.repository.js';
@@ -15,7 +16,7 @@ import { showToast } from '../../components/toast.js';
 import { navigateTo } from '../../core/router.js';
 import { formatMoney } from '../../core/currency.js';
 import { escapeHtml } from '../../core/validators.js';
-import { createProductWithVariant, suggestedPrice } from '../../services/groceryListBuilderService.js';
+import { createProductWithVariant, suggestedPrice, ensureOpenList, catalogEntry, setListItemQuantity, normalizeSearch } from '../../services/groceryListBuilderService.js';
 import { UNIT_OPTIONS } from './units.js';
 import { formatVariantLabel, formatVariantSuffix } from './variant-format.js';
 import { openProductImport } from './product-import.js';
@@ -66,10 +67,10 @@ export function renderGroceryProductsModule(container) {
   const categoryName = (id) => categoryRepo.list().find((c) => c.id === id)?.name || 'Sin categoría';
 
   function filteredProducts() {
-    const term = view.search.trim().toLowerCase();
+    const term = normalizeSearch(view.search.trim());
     return ProductRepository.list()
       .filter((p) => (view.categoryFilter === 'all' ? true : p.categoryId === view.categoryFilter))
-      .filter((p) => (!term ? true : p.name.toLowerCase().includes(term)))
+      .filter((p) => (!term ? true : normalizeSearch(p.name).includes(term)))
       .sort((a, b) => a.name.localeCompare(b.name));
   }
 
@@ -83,12 +84,11 @@ export function renderGroceryProductsModule(container) {
     wrap.className = 'dashboard-header mb-md catalog-header';
     wrap.innerHTML = `
       <div>
-        <div class="dashboard-header__eyebrow">Mandado</div>
-        <h2 class="dashboard-header__title">Catálogo de productos</h2>
+        <a class="btn btn--ghost" href="#/mandado/armar">Agregar productos →</a>
       </div>
       <div class="flex gap-sm catalog-header__actions">
-        <button type="button" class="btn btn--secondary" data-act="import">Importar varios</button>
-        <button type="button" class="btn btn--primary" data-act="new">+ Nuevo producto</button>
+        <button type="button" class="btn btn--secondary" data-act="import">Importar productos</button>
+        <button type="button" class="btn btn--primary" data-act="new">+ Agregar producto</button>
       </div>
     `;
     wrap.querySelector('[data-act="import"]').addEventListener('click', () => openProductImport({ onDone: render }));
@@ -155,20 +155,10 @@ export function renderGroceryProductsModule(container) {
       const empty = renderEmptyState({
         iconMarkup: 'box',
         title: hasAny ? 'Sin resultados' : 'Tu catálogo está vacío',
-        message: hasAny
-          ? 'Ajusta la búsqueda o el filtro de categoría.'
-          : 'Crea tu primer producto o pega varios de una vez con "Importar varios".',
-        actionLabel: hasAny ? undefined : '+ Nuevo producto',
-        onAction: hasAny ? undefined : () => openProductForm(),
+        message: hasAny ? 'Prueba otro nombre o categoría.' : 'Agrega un producto o importa varios de una vez.',
+        actionLabel: view.search.trim() ? 'Crear producto con este nombre' : undefined,
+        onAction: () => openProductForm(),
       });
-      if (!hasAny) {
-        const importBtn = document.createElement('button');
-        importBtn.type = 'button';
-        importBtn.className = 'btn btn--secondary mt-md';
-        importBtn.textContent = 'Importar varios';
-        importBtn.addEventListener('click', () => openProductImport({ onDone: render }));
-        empty.appendChild(importBtn);
-      }
       return empty;
     }
 
@@ -185,6 +175,23 @@ export function renderGroceryProductsModule(container) {
     return suggested
       ? `<span class="catalog-row__price catalog-row__price--suggested" title="Precio sugerido (último registrado)">${escapeHtml(formatMoney(suggested))}</span>`
       : '<span class="catalog-row__price text-muted">—</span>';
+  }
+
+  function addToShoppingList(variant, keepEditing = false) {
+    const preferId = State.getSettings().selectedGroceryListId;
+    const list = ensureOpenList({ preferId });
+    const entry = catalogEntry(variant.id, list.id);
+    if (!entry) return;
+    if (!entry.itemId) setListItemQuantity(list.id, variant.id, 1);
+    if (preferId !== list.id) State.setSettings({ selectedGroceryListId: list.id });
+    showToast(entry.itemId ? 'Ya está en tu lista' : 'Producto agregado a tu lista', {
+      action: keepEditing ? undefined : { label: 'Ver lista', onClick: () => navigateTo('/mandado/lista') },
+    });
+  }
+
+  function shoppingAction(product, variant) {
+    if (product.status !== 'active' || variant?.status !== 'active') return [];
+    return [{ label: 'Agregar a mi lista', onClick: () => addToShoppingList(variant) }];
   }
 
   function renderProductRows(list, product) {
@@ -208,6 +215,7 @@ export function renderGroceryProductsModule(container) {
     price.innerHTML = priceMarkup(primary);
 
     const menu = createActionMenu(`Más acciones para ${product.name}`, [
+      ...shoppingAction(product, primary),
       { label: 'Editar', onClick: () => openProductForm(product) },
       { label: 'Agregar presentación', onClick: () => openVariantForm(product) },
       { label: 'Ver historial de precios', onClick: () => navigateTo('/mandado/historial') },
@@ -238,6 +246,7 @@ export function renderGroceryProductsModule(container) {
     const price = document.createElement('div');
     price.innerHTML = priceMarkup(variant);
     const menu = createActionMenu(`Más acciones para ${formatVariantLabel(variant)}`, [
+      ...shoppingAction(product, variant),
       { label: 'Editar', onClick: () => openVariantForm(product, variant) },
       {
         label: variant.status === 'active' ? 'Desactivar' : 'Activar',
@@ -279,12 +288,12 @@ export function renderGroceryProductsModule(container) {
     form.innerHTML = `
       <div>
         <label for="${formId}-name">Nombre *</label>
-        <input type="text" id="${formId}-name" name="name" autocomplete="off" value="${escapeHtml(existing?.name || '')}">
+        <input type="text" id="${formId}-name" name="name" autocomplete="off" value="${escapeHtml(existing?.name ?? view.search.trim())}">
       </div>
       <div class="form-row">
         <div>
           <label for="${formId}-category">Categoría *</label>
-          <select id="${formId}-category" name="categoryId">${catOptions.map((c) => `<option value="${c.id}"${c.id === existing?.categoryId ? ' selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}</select>
+          <select id="${formId}-category" name="categoryId">${catOptions.map((c) => `<option value="${escapeHtml(c.id)}"${c.id === (existing?.categoryId ?? view.categoryFilter) ? ' selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}</select>
         </div>
         <div>
           <label for="${formId}-unit">Unidad de compra</label>
@@ -295,6 +304,7 @@ export function renderGroceryProductsModule(container) {
         <label for="${formId}-price">Precio habitual (opcional)</label>
         <input type="number" inputmode="decimal" id="${formId}-price" name="defaultPrice" min="0" step="0.01" placeholder="Ej. 28.50" value="${primary?.defaultPrice ?? ''}">
       </div>
+      ${existing ? '' : '<label class="choice"><input type="checkbox" name="addToList"> También agregar a mi lista</label>'}
       <details class="form-more"${existing && (primary?.brand || primary?.presentationAmount || existing.notes) ? ' open' : ''}>
         <summary>Más detalles</summary>
         <div class="form-grid">
@@ -358,13 +368,18 @@ export function renderGroceryProductsModule(container) {
         defaultPrice: priceRaw,
       };
       const notes = data.get('notes');
+      let addedToList = false;
       try {
         if (existing) {
           ProductRepository.update(existing.id, { name, categoryId, notes: String(notes || '').trim(), preferredUnit: data.get('unit') });
           if (primary) ProductVariantRepository.update(primary.id, { ...variantFields, purchaseUnit: data.get('unit') });
           else ProductVariantRepository.create({ ...variantFields, productId: existing.id, purchaseUnit: data.get('unit') });
         } else {
-          createProductWithVariant({ name, categoryId, unit: data.get('unit'), notes, ...variantFields });
+          const created = createProductWithVariant({ name, categoryId, unit: data.get('unit'), notes, ...variantFields });
+          if (form.querySelector('[name="addToList"]').checked) {
+            addToShoppingList(created.variant, addAnother);
+            addedToList = true;
+          }
         }
       } catch (error) {
         showError(form, [error.message]);
@@ -372,7 +387,7 @@ export function renderGroceryProductsModule(container) {
       }
 
       if (addAnother) {
-        showToast(`"${name}" agregado`);
+        if (!addedToList) showToast(`"${name}" agregado`);
         form.querySelector('input[name="name"]').value = '';
         form.querySelector('input[name="defaultPrice"]').value = '';
         form.querySelector('input[name="brand"]').value = '';
@@ -383,7 +398,11 @@ export function renderGroceryProductsModule(container) {
         return;
       }
       modal.close();
-      showToast(existing ? 'Producto actualizado' : 'Producto agregado');
+      if (!addedToList) showToast(existing ? 'Producto actualizado' : 'Producto agregado');
+      if (!existing) {
+        view.search = '';
+        view.categoryFilter = 'all';
+      }
       render();
     }
 

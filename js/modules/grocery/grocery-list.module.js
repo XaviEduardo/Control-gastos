@@ -9,7 +9,7 @@ import GroceryListItemRepository from './grocery-list-item.repository.js';
 import ExpenseRepository from '../expenses/expense.repository.js';
 import { itemsForList } from '../../services/groceryService.js';
 import {
-  shoppingProgress, finishShopping, updateListItem, removeListItem, restoreListItem,
+  catalogEntries, setListItemQuantity, shoppingProgress, finishShopping, updateListItem, removeListItem, restoreListItem,
 } from '../../services/groceryListBuilderService.js';
 import { renderEmptyState } from '../../components/empty-state.js';
 import { createActionMenu, ensureActionMenuOutsideClick } from '../../components/action-menu.js';
@@ -30,8 +30,8 @@ import { openGroceryItemForm } from './grocery-list-item-form.js';
 
 const FILTERS = [
   { id: 'pending', label: 'Pendientes' },
-  { id: 'purchased', label: 'Comprados' },
-  { id: 'all', label: 'Todo' },
+  { id: 'purchased', label: 'En carrito' },
+  { id: 'all', label: 'Todos' },
 ];
 
 export function renderGroceryListModule(container) {
@@ -73,12 +73,12 @@ export function renderGroceryListModule(container) {
     const list = currentList();
 
     if (!list) {
-      root.appendChild(renderTitle());
+
       const empty = renderEmptyState({
         iconMarkup: 'cart',
-        title: 'Todavía no tienes listas de mandado',
-        message: 'Marca en tu catálogo lo que necesitas y la lista se arma sola.',
-        actionLabel: 'Armar mandado',
+        title: '¿Qué necesitas comprar?',
+        message: 'Agrega el primer producto para empezar tu lista.',
+        actionLabel: 'Agregar productos',
         onAction: () => navigateTo('/mandado/armar'),
       });
       const manual = document.createElement('button');
@@ -98,18 +98,16 @@ export function renderGroceryListModule(container) {
     layout.className = 'shop-layout';
     const main = document.createElement('div');
     main.className = 'shop-main';
-    main.append(renderHead(list, lists), renderBranch(list), renderToolbar(), renderItems(list));
-    layout.append(main, renderBar(list));
+    main.appendChild(renderHead(list, lists));
+    const hasItems = itemsForList(list.id).length > 0;
+    if (list.status === 'open') main.appendChild(renderSearch());
+    if (hasItems) main.append(renderBranch(list), renderToolbar());
+    main.appendChild(renderItems(list));
+    layout.appendChild(main);
+    if (hasItems || list.status === 'closed') layout.appendChild(renderBar(list));
     root.appendChild(layout);
     refreshEmptyHint();
     refreshProgress();
-  }
-
-  function renderTitle() {
-    const wrap = document.createElement('div');
-    wrap.className = 'dashboard-header mb-md';
-    wrap.innerHTML = '<div class="dashboard-header__eyebrow">Mandado</div><h2 class="dashboard-header__title">Mi lista</h2>';
-    return wrap;
   }
 
   function applyFilterClass() {
@@ -140,15 +138,57 @@ export function renderGroceryListModule(container) {
 
     const actions = document.createElement('div');
     actions.className = 'shop-head__actions';
-    const addBtn = document.createElement('a');
-    addBtn.className = 'btn btn--secondary';
-    addBtn.href = '#/mandado/armar';
-    addBtn.innerHTML = '+ Agregar<span class="shop-head__add-long"> productos</span>';
-    if (list.status === 'open') actions.appendChild(addBtn);
     actions.appendChild(renderListMenu(list));
     top.append(titleWrap, actions);
     head.appendChild(top);
     return head;
+  }
+
+  function renderSearch() {
+    const form = document.createElement('form');
+    form.className = 'shop-add';
+    form.setAttribute('role', 'search');
+    form.innerHTML = `
+      <input type="search" placeholder="Buscar para agregar…" aria-label="Buscar producto para agregar" autocomplete="off">
+      <button type="submit" class="btn btn--primary">+ Agregar</button>
+      <div class="shop-matches" hidden></div>
+    `;
+    const search = form.querySelector('input');
+    const results = form.querySelector('.shop-matches');
+    const submit = form.querySelector('button');
+    search.addEventListener('input', () => {
+      const term = search.value.trim();
+      results.innerHTML = '';
+      results.hidden = !term;
+      submit.textContent = term ? 'Ver todos' : '+ Agregar';
+      if (!term) return;
+      const groups = catalogEntries({ search: term, listId: selectedListId });
+      const matches = groups.flatMap((group) => group.entries).slice(0, 5);
+      if (!matches.length) {
+        submit.textContent = 'Crear';
+        results.textContent = 'Producto nuevo. Elige la cantidad y la unidad al crearlo.';
+      }
+      matches.forEach((entry) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.disabled = Boolean(entry.itemId);
+        button.innerHTML = `<span>${escapeHtml(entry.label)}</span><strong>${entry.itemId ? 'En tu lista' : '+ Agregar'}</strong>`;
+        button.addEventListener('click', () => {
+          setListItemQuantity(selectedListId, entry.variantId, 1);
+          view.filter = 'all';
+          render();
+          showToast(`${entry.name} agregado a la lista`);
+        });
+        results.appendChild(button);
+      });
+    });
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const term = search.value.trim();
+      const query = term ? `?q=${encodeURIComponent(term)}` : '';
+      navigateTo(`/mandado/armar${query}`);
+    });
+    return form;
   }
 
   // ---------- Barra sticky compacta: progreso + filtros (lo único fijo al hacer scroll) ----------
@@ -167,7 +207,7 @@ export function renderGroceryListModule(container) {
     `;
 
     const chips = document.createElement('div');
-    chips.className = 'chip-row';
+    chips.className = 'chip-row shop-filters';
     chips.setAttribute('role', 'group');
     chips.setAttribute('aria-label', 'Filtrar productos');
     FILTERS.forEach((f) => {
@@ -275,8 +315,8 @@ export function renderGroceryListModule(container) {
       const empty = renderEmptyState({
         iconMarkup: 'box',
         title: 'Tu lista está vacía',
-        message: list.status === 'open' ? 'Marca en el catálogo lo que necesitas comprar.' : 'Reabre la lista para agregar productos.',
-        actionLabel: list.status === 'open' ? 'Agregar productos' : undefined,
+        message: list.status === 'open' ? 'Busca un producto arriba o abre el catálogo para elegir varios.' : 'Reabre la lista para agregar productos.',
+        actionLabel: list.status === 'open' ? 'Elegir del catálogo' : undefined,
         onAction: () => navigateTo('/mandado/armar'),
       });
       wrap.appendChild(empty);
@@ -422,7 +462,7 @@ export function renderGroceryListModule(container) {
     if (pctEl) pctEl.textContent = `${pct}%`;
     root.classList.toggle('shop--complete', p.total > 0 && p.pending === 0);
     const text = root.querySelector('[data-progress-text]');
-    if (text) text.textContent = `${p.purchased}/${p.total} · ${formatMoney(p.realTotal)} de ${formatMoney(p.estimatedTotal)} est.`;
+    if (text) text.textContent = `${p.purchased} de ${p.total} en el carrito`;
     const real = root.querySelector('[data-bar-real]');
     if (real) {
       real.textContent = formatMoney(p.realTotal);
@@ -447,7 +487,7 @@ export function renderGroceryListModule(container) {
     const summary = document.createElement('div');
     summary.className = 'shop-bar__summary';
     summary.innerHTML = `
-      <span class="shop-bar__label">Total real</span>
+      <span class="shop-bar__label">Total con precio registrado</span>
       <span class="shop-bar__amount" data-bar-real></span>
       <span class="shop-bar__sub" data-bar-sub></span>
       ${linked ? `<span class="shop-bar__sub">Gasto registrado: ${escapeHtml(formatMoney(linked.amount))}</span>` : ''}

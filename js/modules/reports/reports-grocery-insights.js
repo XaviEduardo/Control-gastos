@@ -229,7 +229,7 @@ export function renderSavingsSection(period) {
       iconMarkup: 'wallet',
       title: 'Sin listas de mandado en este periodo',
       message: 'Crea una lista para comparar precios entre tiendas.',
-      action: { label: 'Armar mandado', href: '#/mandado/armar' },
+      action: { label: 'Agregar productos', href: '#/mandado/armar' },
     }));
     return card;
   }

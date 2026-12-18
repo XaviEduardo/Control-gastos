@@ -2,7 +2,11 @@
 // bloquea la app si falla. El SW nuevo queda en "waiting" hasta que el usuario pulsa
 // "Recargar"; así no se mezclan versiones de archivos en una sesión abierta.
 
+const IS_DEV = ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
+
 function showUpdateBanner(worker) {
+  // En localhost no hay aviso: la versión nueva se activa sola (y la página se recarga una vez).
+  if (IS_DEV) { worker.postMessage({ type: 'SKIP_WAITING' }); return; }
   if (document.getElementById('swUpdateBanner')) return;
 
   const banner = document.createElement('div');
@@ -47,6 +51,10 @@ if ('serviceWorker' in navigator) {
   });
 
   navigator.serviceWorker.register('sw.js').then((registration) => {
+    // Busca versión nueva al volver a la pestaña (si no, el navegador puede tardar horas en revisar).
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') registration.update().catch(() => {});
+    });
     if (registration.waiting && navigator.serviceWorker.controller) {
       showUpdateBanner(registration.waiting);
     }

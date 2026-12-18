@@ -3,7 +3,7 @@
 // se dejan pasar intactas sin pasar por 'respondWith' en absoluto — esta app sincroniza datos
 // reales en vivo con Supabase, así que esas peticiones NUNCA deben servirse desde caché.
 
-const CACHE_NAME = 'control-gastos-shell-v18';
+const CACHE_NAME = 'control-gastos-shell-v21';
 
 const APP_SHELL = [
   './',
@@ -87,6 +87,7 @@ const APP_SHELL = [
   './js/modules/grocery/units.js',
   './js/modules/grocery/categories.module.js',
   './js/modules/grocery/grocery-branch-section.js',
+  './js/modules/grocery/grocery-home.js',
   './js/modules/grocery/grocery-builder.module.js',
   './js/modules/grocery/grocery-item-groups.js',
   './js/modules/grocery/grocery-item-row.js',
@@ -132,8 +133,13 @@ function cacheShell() {
   return caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL.map((path) => new Request(path, { cache: 'reload' }))));
 }
 
+// Desarrollo local (localhost): siempre se ve la última versión. Red primero (caché solo sin conexión)
+// y el SW nuevo se activa solo. En producción se mantiene cache-first + aviso "Recargar".
+const IS_DEV = ['localhost', '127.0.0.1', '[::1]'].includes(self.location.hostname);
+
 self.addEventListener('install', (event) => {
-  // Sin skipWaiting automático: el SW nuevo espera a que el usuario acepte (mensaje SKIP_WAITING).
+  // En producción NO hay skipWaiting automático: el SW nuevo espera a que el usuario acepte (SKIP_WAITING).
+  if (IS_DEV) self.skipWaiting();
   event.waitUntil(cacheShell());
 });
 
@@ -160,6 +166,13 @@ self.addEventListener('fetch', (event) => {
   const requestUrl = new URL(event.request.url);
   // Regla innegociable: cualquier petición que no sea de este mismo origen (Supabase) se deja pasar sin tocar — nunca se cachea ni se sirve desde caché.
   if (requestUrl.origin !== self.location.origin) return;
+
+  if (IS_DEV) {
+    event.respondWith(
+      fetch(event.request, { cache: 'no-store' }).catch(() => caches.match(event.request, { cacheName: CACHE_NAME })),
+    );
+    return;
+  }
 
   event.respondWith(
     caches.match(event.request, { cacheName: CACHE_NAME }).then((cached) => cached || fetch(event.request)),

@@ -14,6 +14,7 @@ import { renderMonthlyModule } from './modules/monthly/monthly.module.js';
 import { renderDashboardModule } from './modules/dashboard/dashboard.module.js';
 import { renderCalendarModule } from './modules/calendar/calendar.module.js';
 import { renderGroceryListModule } from './modules/grocery/grocery-list.module.js';
+import { renderGroceryHome } from './modules/grocery/grocery-home.js';
 import { renderGroceryBuilderModule } from './modules/grocery/grocery-builder.module.js';
 import { renderGroceryProductsModule } from './modules/grocery/products.module.js';
 import { renderGroceryCategoriesModule } from './modules/grocery/categories.module.js';
@@ -44,7 +45,8 @@ const ROUTE_META = {
   '/semana': { title: 'Semana', icon: 'calendar' },
   '/mes': { title: 'Mes', icon: 'calendar' },
   '/presupuesto': { title: 'Presupuesto', icon: 'target' },
-  '/mandado/armar': { title: 'Armar mandado', icon: 'check' },
+  '/mandado': { title: 'Mandado', icon: 'cart' },
+  '/mandado/armar': { title: 'Agregar productos', icon: 'plus' },
   '/mandado/lista': { title: 'Mi lista', icon: 'cart' },
   '/mandado/productos': { title: 'Catálogo', icon: 'box' },
   '/mandado/categorias': { title: 'Categorías', icon: 'tag' },
@@ -67,7 +69,7 @@ const NAV_GROUPS = [
   { title: 'Finanzas', links: ['/movimientos', '/semana', '/mes', '/presupuesto'] },
   {
     title: 'Mandado',
-    links: ['/mandado/armar', '/mandado/lista', '/mandado/productos', '/mandado/comparar'],
+    links: ['/mandado', '/mandado/lista', '/mandado/productos', '/mandado/comparar'],
     secondaryLinks: ['/mandado/historial'],
   },
   { title: 'General', links: ['/calendario', '/reportes', '/configuracion'] },
@@ -80,7 +82,7 @@ const MOBILE_NAV_ITEMS = [
   { path: '/dashboard', label: 'Inicio', icon: 'grid' },
   { path: '/movimientos', label: 'Movimientos', icon: 'receipt' },
   { action: 'add', label: 'Gasto', icon: 'plus' },
-  { path: '/mandado/lista', label: 'Mandado', icon: 'cart' },
+  { path: '/mandado', label: 'Mandado', icon: 'cart' },
   { action: 'menu', label: 'Más', icon: 'menu' },
 ];
 
@@ -102,6 +104,7 @@ function registerRoutes() {
   registerRoute('/semana', renderWeeklyModule);
   registerRoute('/mes', renderMonthlyModule);
   registerRoute('/calendario', renderCalendarModule);
+  registerRoute('/mandado', renderGroceryHome);
   registerRoute('/mandado/armar', renderGroceryBuilderModule);
   registerRoute('/mandado/lista', renderGroceryListModule);
   registerRoute('/mandado/productos', renderGroceryProductsModule);
@@ -115,7 +118,7 @@ function registerRoutes() {
 
   const implemented = new Set([
     '/dashboard', '/movimientos', '/ingresos', '/gastos', '/semana', '/mes', '/calendario', '/presupuesto', '/reportes', '/configuracion',
-    '/mandado/armar', '/mandado/lista', '/mandado/productos', '/mandado/categorias',
+    '/mandado', '/mandado/armar', '/mandado/lista', '/mandado/productos', '/mandado/categorias',
     '/mandado/tiendas', '/mandado/historial', '/mandado/comparar',
   ]);
   Object.entries(ROUTE_META).forEach(([path, meta]) => {
@@ -202,7 +205,7 @@ function buildMobileNav() {
 
 function isMobileNavActive(path, item) {
   if (item.action) return false;
-  if (item.path === '/mandado/lista') return path.startsWith('/mandado/');
+  if (item.path === '/mandado') return path === '/mandado' || path.startsWith('/mandado/');
   return item.path === path;
 }
 
@@ -216,7 +219,7 @@ function updatePageHeader(path) {
   ));
 
   document.querySelectorAll('.sidebar__link').forEach((link) => {
-    const active = link.dataset.route === path;
+    const active = link.dataset.route === (path === '/mandado/armar' ? '/mandado/lista' : path);
     link.classList.toggle('sidebar__link--active', active);
     if (active) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
