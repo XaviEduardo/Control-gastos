@@ -6,7 +6,7 @@ import { ensureOpenList, shoppingProgress } from '../../services/groceryListBuil
 import GroceryListRepository from './grocery-list.repository.js';
 
 const tools = [
-  ['productos', 'box', 'Catálogo', 'Agregar y editar productos'],
+  ['productos', 'box', 'Catálogo de productos', 'Configuración · Registrar y editar'],
   ['comparar', 'scale', 'Comparar precios', 'Ver dónde conviene comprar'],
   ['categorias', 'tag', 'Categorías', 'Organizar productos'],
   ['tiendas', 'store', 'Tiendas', 'Gestionar cadenas y sucursales'],
@@ -23,7 +23,7 @@ export function renderGroceryHome(container) {
   const title = list ? list.name : '¿Qué necesitas comprar?';
   const status = hasItems
     ? `${progress.purchased} de ${progress.total} ${progress.total === 1 ? 'producto' : 'productos'} en el carrito`
-    : 'Elige productos o crea uno nuevo para empezar.';
+    : 'Elige del catálogo los productos que necesitas.';
   const openList = `<a class="btn" href="#/mandado/lista" data-current-list>${progress.pending ? 'Continuar compra' : 'Revisar compra'}</a>`;
   root.innerHTML = `
     <section class="grocery-home__current">
@@ -38,7 +38,7 @@ export function renderGroceryHome(container) {
       </div>
       <div class="grocery-home__actions">
         ${hasItems ? openList : ''}
-        <a class="btn" href="#/mandado/armar">Agregar productos</a>
+        <a class="btn" href="#/mandado/armar">Elegir productos</a>
       </div>
     </section>
     <div class="grocery-home__links">

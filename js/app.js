@@ -16,7 +16,6 @@ import { renderCalendarModule } from './modules/calendar/calendar.module.js';
 import { renderGroceryListModule } from './modules/grocery/grocery-list.module.js';
 import { renderGroceryHome } from './modules/grocery/grocery-home.js';
 import { renderGroceryBuilderModule } from './modules/grocery/grocery-builder.module.js';
-import { renderGroceryProductsModule } from './modules/grocery/products.module.js';
 import { renderGroceryCategoriesModule } from './modules/grocery/categories.module.js';
 import { renderStoresModule } from './modules/stores/stores.module.js';
 import { renderPriceHistoryModule } from './modules/prices/price-history.module.js';
@@ -28,6 +27,7 @@ import { setCurrency } from './core/currency.js';
 import { waitForSession } from './core/auth-gate.js';
 import { onAuthStateChange } from './core/auth.js';
 import { openSyncConflictDialog, showSyncNotice } from './components/sync-conflict-dialog.js';
+import { describeSync } from './core/sync-summary.js';
 import { showToast } from './components/toast.js';
 import { applyTheme } from './core/theme.js';
 import { hideBootSplash, failBootSplash } from './core/boot-splash.js';
@@ -48,7 +48,7 @@ const ROUTE_META = {
   '/mandado': { title: 'Mandado', icon: 'cart' },
   '/mandado/armar': { title: 'Agregar productos', icon: 'plus' },
   '/mandado/lista': { title: 'Mi lista', icon: 'cart' },
-  '/mandado/productos': { title: 'Catálogo', icon: 'box' },
+  '/mandado/productos': { title: 'Configuración', icon: 'settings' },
   '/mandado/categorias': { title: 'Categorías', icon: 'tag' },
   '/mandado/tiendas': { title: 'Tiendas', icon: 'store' },
   '/mandado/comparar': { title: 'Comparar precios', icon: 'scale' },
@@ -69,7 +69,7 @@ const NAV_GROUPS = [
   { title: 'Finanzas', links: ['/movimientos', '/semana', '/mes', '/presupuesto'] },
   {
     title: 'Mandado',
-    links: ['/mandado', '/mandado/lista', '/mandado/productos', '/mandado/comparar'],
+    links: ['/mandado', '/mandado/lista', '/mandado/comparar'],
     secondaryLinks: ['/mandado/historial'],
   },
   { title: 'General', links: ['/calendario', '/reportes', '/configuracion'] },
@@ -107,7 +107,7 @@ function registerRoutes() {
   registerRoute('/mandado', renderGroceryHome);
   registerRoute('/mandado/armar', renderGroceryBuilderModule);
   registerRoute('/mandado/lista', renderGroceryListModule);
-  registerRoute('/mandado/productos', renderGroceryProductsModule);
+  registerRoute('/mandado/productos', (container) => renderSettingsModule(container, 'grocery'));
   registerRoute('/mandado/categorias', renderGroceryCategoriesModule);
   registerRoute('/mandado/tiendas', renderStoresModule);
   registerRoute('/mandado/historial', renderPriceHistoryModule);
@@ -219,7 +219,7 @@ function updatePageHeader(path) {
   ));
 
   document.querySelectorAll('.sidebar__link').forEach((link) => {
-    const active = link.dataset.route === (path === '/mandado/armar' ? '/mandado/lista' : path);
+    const active = link.dataset.route === (path === '/mandado/armar' ? '/mandado/lista' : path === '/mandado/productos' ? '/configuracion' : path);
     link.classList.toggle('sidebar__link--active', active);
     if (active) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
@@ -240,21 +240,10 @@ function updateLastSavedLabel() {
   const lastUpdated = StorageService.getLastUpdated();
   const sync = StorageService.getSyncStatus();
   const actionable = sync.state === 'conflict';
-  if (sync.state === 'syncing') {
-    label.textContent = sync.pending > 1 ? `Guardando ${sync.pending} cambios…` : 'Guardando…';
-  } else if (sync.state === 'conflict') {
-    label.textContent = 'Conflicto de sincronización';
-  } else if (sync.state === 'offline') {
-    label.textContent = sync.dirty ? 'Sin conexión · guardado en este dispositivo' : 'Sin conexión';
-  } else if (sync.state === 'auth') {
-    label.textContent = 'Sesión terminada · guardado local';
-  } else if (sync.state === 'stale') {
-    label.textContent = 'Pestaña desactualizada · recarga';
-  } else if (sync.state === 'error') {
-    label.textContent = lastUpdated ? `Guardado local · pendiente de nube` : 'Pendiente de nube';
-  } else {
-    label.textContent = lastUpdated ? `Sincronizado ${formatDateShort(lastUpdated)}` : '';
-  }
+  const { text, tone } = describeSync(sync, { lastUpdatedText: lastUpdated ? formatDateShort(lastUpdated) : '' });
+  label.textContent = text;
+  label.dataset.syncTone = tone;
+  label.title = tone === 'ok' ? '' : 'Hay cambios que todavía no están en la nube. No borres los datos del navegador hasta que se sincronicen.';
   // En conflicto el rótulo es accionable (abre el diálogo de resolución).
   label.classList.toggle('app-header__saved--action', actionable);
   label.style.cursor = actionable ? 'pointer' : '';
@@ -421,6 +410,12 @@ async function bootstrap() {
       : 'La nube no respondió: tus cambios se guardaron en este dispositivo y se reintentará.', { type: 'error' });
   });
   setupSyncUi();
+  // Solo avisa si de verdad hay cambios que viven únicamente en este dispositivo (sin falsos positivos).
+  window.addEventListener('beforeunload', (event) => {
+    if (!StorageService.hasPendingChanges()) return;
+    event.preventDefault();
+    event.returnValue = '';
+  });
 
   registerRoutes();
   setupSidebarToggle();

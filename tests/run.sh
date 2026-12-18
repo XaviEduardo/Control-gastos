@@ -15,7 +15,7 @@
 # Cada suite imprime una linea "RESULT pass=N fail=M"; el runner exige RESULT y exit code 0.
 #
 # Suites: finance-recurrence (TZ: America/New_York, America/Mexico_City, UTC, Australia/Sydney),
-#   movement-series (mismas TZ), movements-view (mismas TZ), migration-v8, grocery-catalog, grocery-builder-shopping,
+#   movement-series (mismas TZ), movements-view (mismas TZ), migration-v8, settings-units-products, import-document, grocery-catalog, grocery-builder-shopping,
 #   grocery-builder-shopping-ui, ui-components, theme, sync-storage, table-mapping, table-backend,
 #   table-storage, migrate-to-tables, auth-sw,
 #   palettes-contrast (python3, lee css/), check-static (tests/check-static.sh).
@@ -35,6 +35,8 @@ finance-recurrence|.|finance-recurrence.mjs|$TZS
 movement-series|.|movement-series.mjs|$TZS
 movements-view|.|movements-view.mjs|$TZS
 migration-v8|.|migration-v8.mjs|-
+settings-units-products|.|settings-units-products.mjs|-
+import-document|.|import-document.mjs|-
 grocery-catalog|.|grocery-catalog.mjs|-
 grocery-builder-shopping|.|grocery-builder-shopping.mjs|-
 grocery-builder-shopping-ui|.|grocery-builder-shopping-ui.mjs|-

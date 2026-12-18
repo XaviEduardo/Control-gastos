@@ -154,6 +154,33 @@ export function importProducts(toCreate) {
   return products.map((product, i) => ({ product, variant: variants[i] }));
 }
 
+/** Importación desde archivo: entradas { name, categoryId? | categoryName?, unit?, price? }.
+ * Las categorías nuevas (por nombre, sin importar mayúsculas/acentos) se crean SOLO aquí, ya
+ * validado todo lo demás. Reutiliza una categoría existente si el nombre coincide. Solo crea
+ * productos/variantes: nunca toca la lista de mandado. Devuelve [{product, variant}]. */
+export function importProductsWithCategories(entries) {
+  const key = (s) => normalizeSearch(s);
+  const all = categoryRepo.list();
+  const seen = new Set();
+  entries.forEach((e) => {
+    const name = (e.name || '').trim();
+    if (!name) throw new Error('El nombre es obligatorio.');
+    if (!e.categoryId && !(e.categoryName || '').trim()) throw new Error(`Asigna una categoría a "${name}".`);
+    if (e.categoryId && !all.some((c) => c.id === e.categoryId)) throw new Error(`La categoría de "${name}" ya no existe.`);
+    const k = key(name);
+    if (seen.has(k) || ProductRepository.list().some((p) => key(p.name) === k)) throw new Error(`Ya existe un producto llamado "${name}".`);
+    seen.add(k);
+  });
+  const byName = new Map(categoryRepo.list({ includeInactive: false }).map((c) => [key(c.name), c.id]));
+  const resolved = entries.map((e) => {
+    if (e.categoryId) return e.categoryId;
+    const k = key(e.categoryName);
+    if (!byName.has(k)) byName.set(k, categoryRepo.create({ name: e.categoryName.trim() }).id);
+    return byName.get(k);
+  });
+  return importProducts(entries.map((e, i) => ({ name: e.name, categoryId: resolved[i], unit: e.unit, price: e.price })));
+}
+
 // ===================== T7: Armar mandado + En la tienda =====================
 
 /** Normaliza para búsqueda: minúsculas, sin acentos, espacios colapsados. */

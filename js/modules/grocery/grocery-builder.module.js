@@ -1,24 +1,17 @@
-// "Preparar compra" (T7): el catálogo con checkboxes — marcar = agregar a la lista abierta,
-// desmarcar = quitar, stepper − / + para la cantidad. AUTO-SAVE: cada acción llama a
-// groceryListBuilderService y persiste al instante. Solo se actualiza la fila tocada y la barra
-// inferior (sin repintar toda la pantalla: se conservan scroll y foco). Sin cálculos aquí.
-
+// Elegir productos del catálogo. Solo una acción explícita modifica la lista.
 import State from '../../core/state.js';
 import GroceryListRepository from './grocery-list.repository.js';
 import { createCategoryRepository } from '../shared/category-repository.js';
 import { frequentProductIds } from '../../services/groceryService.js';
 import {
   catalogEntries, catalogEntry, hasCatalog, ensureOpenList, setListItemQuantity, repeatLastList,
-  shoppingProgress, quantityStep, createProductWithVariant, normalizeSearch,
+  shoppingProgress, quantityStep,
 } from '../../services/groceryListBuilderService.js';
 import { renderEmptyState } from '../../components/empty-state.js';
-import { openModal } from '../../components/modal.js';
 import { showToast } from '../../components/toast.js';
-import { navigateTo } from '../../core/router.js';
 import { formatMoney } from '../../core/currency.js';
 import { escapeHtml } from '../../core/validators.js';
-import { openProductImport } from './product-import.js';
-import { unitLabel, unitOptionsHtml } from './units.js';
+import { unitLabel } from './units.js';
 
 const categoryRepo = createCategoryRepository('groceryCategories');
 const formatQty = (q) => (Number.isInteger(q) ? String(q) : String(Math.round(q * 100) / 100));
@@ -53,17 +46,10 @@ export function renderGroceryBuilderModule(container) {
     if (!hasCatalog()) {
       const empty = renderEmptyState({
         iconMarkup: 'cart',
-        title: '¿Qué necesitas comprar?',
-        message: 'Tu primer producto se guardará en el catálogo y en tu lista. También puedes registrar productos desde Configuración.',
-        actionLabel: 'Agregar primer producto',
-        onAction: () => openQuickAdd(view.search),
+        title: 'Sin productos activos',
+        message: 'Registra o activa productos en Configuración → Mandado. Después elige cuáles agregar a tu lista.',
+        action: { label: 'Abrir catálogo de productos', href: '#/mandado/productos' },
       });
-      const catalog = document.createElement('button');
-      catalog.type = 'button';
-      catalog.className = 'btn btn--ghost mt-md';
-      catalog.addEventListener('click', () => openProductImport({ onDone: render }));
-      catalog.textContent = 'Importar productos';
-      empty.appendChild(catalog);
       root.appendChild(empty);
       return;
     }
@@ -112,7 +98,7 @@ export function renderGroceryBuilderModule(container) {
     const search = document.createElement('input');
     search.type = 'search';
     search.className = 'builder-search';
-    search.placeholder = 'Buscar producto';
+    search.placeholder = 'Buscar en el catálogo';
     search.setAttribute('aria-label', 'Buscar producto');
     search.autocomplete = 'off';
     search.value = view.search;
@@ -143,15 +129,7 @@ export function renderGroceryBuilderModule(container) {
       chips.appendChild(chip);
     });
 
-    const add = document.createElement('button');
-    add.type = 'button';
-    add.className = 'btn btn--secondary';
-    add.textContent = '+ Crear nuevo';
-    add.addEventListener('click', () => openQuickAdd(view.search.trim()));
-    const controls = document.createElement('div');
-    controls.className = 'shop-add';
-    controls.append(search, add);
-    head.append(controls, chips);
+    head.append(search, chips);
     return head;
   }
 
@@ -175,21 +153,6 @@ export function renderGroceryBuilderModule(container) {
       return;
     }
     groups.forEach((group) => body.appendChild(renderGroup(group)));
-    const term = view.search.trim();
-    if (term && !groups.some((g) => g.entries.some((e) => normalizeSearch(e.name) === normalizeSearch(term)))) {
-      body.appendChild(renderQuickAddRow(term));
-    }
-  }
-
-  // Alta rápida desde la búsqueda aunque haya coincidencias parciales ("leche" → "Leche de almendra").
-  function renderQuickAddRow(term) {
-    const add = document.createElement('button');
-    add.type = 'button';
-    add.className = 'builder-quick-add';
-    add.dataset.quickAdd = '1';
-    add.innerHTML = `<span class="builder-quick-add__icon" aria-hidden="true">+</span><span>Agregar <strong>“${escapeHtml(term)}”</strong> como producto nuevo</span>`;
-    add.addEventListener('click', () => openQuickAdd(term));
-    return add;
   }
 
   function renderNoResults() {
@@ -212,12 +175,11 @@ export function renderGroceryBuilderModule(container) {
       wrap.querySelector('.empty-state__message').textContent = 'No hay coincidencias en esta categoría.';
       wrap.appendChild(reset);
     } else if (term) {
-      const add = document.createElement('button');
-      add.type = 'button';
-      add.className = 'btn btn--primary mt-md';
-      add.textContent = `Crear “${term}” y agregarlo`;
-      add.addEventListener('click', () => openQuickAdd(term));
-      wrap.appendChild(add);
+      const catalog = document.createElement('a');
+      catalog.className = 'btn btn--primary mt-md';
+      catalog.href = '#/mandado/productos?q=' + encodeURIComponent(term);
+      catalog.textContent = 'Abrir catálogo en Configuración';
+      wrap.appendChild(catalog);
     }
     return wrap;
   }
@@ -361,104 +323,6 @@ export function renderGroceryBuilderModule(container) {
     go.tabIndex = empty ? -1 : 0;
   }
 
-  // ---------- Alta rápida al catálogo (cuando la búsqueda no encuentra nada) ----------
-  function openQuickAdd(name) {
-    const categories = categoryRepo.list({ includeInactive: false });
-    if (!categories.length) {
-      showToast('Primero agrega una categoría de mandado.', { type: 'error' });
-      navigateTo('/mandado/categorias');
-      return;
-    }
-    const preselect = categories.some((c) => c.id === view.categoryId) ? view.categoryId : categories[0].id;
-    const formId = `builder-quick-${Date.now()}`;
-    const form = document.createElement('form');
-    form.id = formId;
-    form.className = 'form-grid';
-    form.noValidate = true;
-    form.innerHTML = `
-      <div>
-        <label for="${formId}-name">Nombre *</label>
-        <input type="text" id="${formId}-name" name="name" autocomplete="off" value="${escapeHtml(name)}">
-      </div>
-      <div>
-        <label for="${formId}-category">Categoría *</label>
-        <select id="${formId}-category" name="categoryId">${categories.map((c) => `<option value="${escapeHtml(c.id)}"${c.id === preselect ? ' selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}</select>
-      </div>
-      <div class="grocery-quick-pair">
-        <div>
-          <label for="${formId}-qty">Cantidad</label>
-          <input type="number" inputmode="decimal" id="${formId}-qty" name="quantity" min="0.01" step="0.01" value="1" required>
-        </div>
-        <div>
-          <label for="${formId}-unit">Unidad de compra</label>
-          <select id="${formId}-unit" name="unit">${unitOptionsHtml('pza')}</select>
-        </div>
-      </div>
-      <div>
-        <label for="${formId}-price">Precio habitual por unidad (opcional)</label>
-        <input type="number" inputmode="decimal" id="${formId}-price" name="defaultPrice" min="0" step="0.01">
-      </div>
-      <p class="form-error hidden" role="alert"></p>
-    `;
-    const footer = document.createElement('div');
-    const cancel = document.createElement('button');
-    cancel.type = 'button';
-    cancel.className = 'btn btn--ghost';
-    cancel.textContent = 'Cancelar';
-    const save = document.createElement('button');
-    save.type = 'submit';
-    save.className = 'btn btn--primary';
-    save.setAttribute('form', formId);
-    save.textContent = 'Crear y agregar a mi lista';
-    const catalogOnly = document.createElement('button');
-    catalogOnly.type = 'button';
-    catalogOnly.className = 'btn btn--secondary';
-    catalogOnly.textContent = 'Solo guardar en catálogo';
-    footer.append(cancel, catalogOnly, save);
-    const modal = openModal({ title: 'Nuevo producto', content: form, footer });
-    form.querySelector(name ? '[name="quantity"]' : '[name="name"]').focus();
-    cancel.addEventListener('click', () => modal.close());
-
-    // Crear un producto desde aquí es una acción explícita: "Crear y agregar" lo pone en la lista;
-    // "Solo guardar en catálogo" lo registra sin tocar la lista.
-    function submitQuick(addToList) {
-      const data = new FormData(form);
-      const errorEl = form.querySelector('.form-error');
-      const priceRaw = data.get('defaultPrice');
-      const quantity = Number(data.get('quantity'));
-      let created;
-      try {
-        if (!Number.isFinite(quantity) || quantity <= 0) throw new Error('Escribe una cantidad mayor a cero.');
-        if (priceRaw !== '' && !(Number(priceRaw) >= 0)) throw new Error('El precio no es válido.');
-        created = createProductWithVariant({
-          name: String(data.get('name') || '').trim(),
-          categoryId: data.get('categoryId'),
-          unit: data.get('unit'),
-          defaultPrice: priceRaw,
-        });
-      } catch (error) {
-        errorEl.textContent = error.message;
-        errorEl.classList.remove('hidden');
-        return;
-      }
-      if (addToList) {
-        const list = requireList();
-        setListItemQuantity(list.id, created.variant.id, quantity);
-      }
-      modal.close();
-      showToast(addToList ? `"${created.product.name}" agregado al catálogo y a tu lista` : `"${created.product.name}" guardado en el catálogo`);
-      view.search = '';
-      view.categoryId = 'all';
-      render();
-      root.querySelector('.builder-search')?.focus();
-    }
-    form.addEventListener('submit', (event) => { event.preventDefault(); submitQuick(true); });
-    catalogOnly.addEventListener('click', () => submitQuick(false));
-  }
-
   render();
-  if (view.search && !catalogEntries({ search: view.search, listId }).length) {
-    openQuickAdd(view.search);
-  }
   return () => document.body.classList.remove('has-bottom-bar');
 }

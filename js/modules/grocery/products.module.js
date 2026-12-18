@@ -55,7 +55,8 @@ function showError(form, messages) {
 
 export function renderGroceryProductsModule(container) {
   ensureActionMenuOutsideClick();
-  const view = { search: '', categoryFilter: 'all' };
+  const query = location.hash.split('?')[1];
+  const view = { search: query ? new URLSearchParams(query).get('q') || '' : '', categoryFilter: 'all' };
   const root = document.createElement('div');
   root.className = 'module-view';
   container.appendChild(root);
@@ -81,11 +82,12 @@ export function renderGroceryProductsModule(container) {
     wrap.className = 'dashboard-header mb-md catalog-header';
     wrap.innerHTML = `
       <div>
-        <a class="btn btn--ghost" href="#/mandado/armar">Agregar productos →</a>
+        <p class="text-muted">Guarda productos aquí y elige cuáles llevar desde Mi lista.</p>
+        <a class="btn btn--ghost" href="#/mandado/armar">Elegir para mi lista →</a>
       </div>
       <div class="flex gap-sm catalog-header__actions">
         <button type="button" class="btn btn--secondary" data-act="import">Importar productos</button>
-        <button type="button" class="btn btn--primary" data-act="new">+ Agregar producto</button>
+        <button type="button" class="btn btn--primary" data-act="new">+ Registrar producto</button>
       </div>
     `;
     wrap.querySelector('[data-act="import"]').addEventListener('click', () => openProductImport({ onDone: render }));
@@ -320,7 +322,7 @@ export function renderGroceryProductsModule(container) {
       addAnotherBtn.className = 'btn btn--secondary';
       addAnotherBtn.textContent = 'Guardar y agregar otro';
     }
-    const { footer, cancelBtn } = buildFooter(formId, existing ? 'Guardar cambios' : 'Guardar', addAnotherBtn);
+    const { footer, cancelBtn } = buildFooter(formId, existing ? 'Guardar cambios' : 'Guardar en catálogo', addAnotherBtn);
     const modal = openModal({ title: existing ? 'Editar producto' : 'Nuevo producto', content: form, footer });
     cancelBtn.addEventListener('click', () => modal.close());
     form.querySelector('input[name="name"]').focus();

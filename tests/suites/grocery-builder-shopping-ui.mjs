@@ -1,5 +1,6 @@
 // Suite grocery-builder-shopping-ui: módulos grocery-list / grocery-builder sobre DOM simulado (mocks/minidom.mjs).
 import './minidom.mjs';
+import { renderGroceryProductsModule } from './js/modules/grocery/products.module.js';
 import State from './js/core/state.js';
 import { renderGroceryListModule } from './js/modules/grocery/grocery-list.module.js';
 import { renderGroceryBuilderModule } from './js/modules/grocery/grocery-builder.module.js';
@@ -116,19 +117,14 @@ const s=b.querySelector('.builder-search'); s.value='platano'; s.dispatchEvent({
 eq('search accent',b.querySelectorAll('.builder-row').map(r=>r.dataset.variantId),['v2']);
 eq('exacto: sin alta rápida',b.querySelector('[data-quick-add]'),null);
 s.value='que'; s.dispatchEvent({type:'input'});
-eq('parcial: alta rápida',[b.querySelectorAll('.builder-row').length,txt(b.querySelector('[data-quick-add]'))],[1,'+Agregar “que” como producto nuevo']);
+eq('parcial: solo productos existentes',[b.querySelectorAll('.builder-row').length,b.querySelector('[data-quick-add]')],[1,null]);
 s.value='xyz'; s.dispatchEvent({type:'input'});
-eq('add offer',txt(b.querySelector('.builder-body .btn')),'Crear “xyz” y agregarlo');
-b.querySelector('.builder-body .btn').click();
-const qf=document.querySelector('.modal-overlay form');
-eq('quick name prefilled',qf.querySelector('[name="name"]').value,'xyz');
-qf.querySelector('[name="categoryId"]').value='c2'; qf.querySelector('[name="unit"]').value='pza';
-qf.querySelector('[name="quantity"]').value='2.5';
-qf.dispatchEvent({type:'submit',bubbles:true,preventDefault(){}});
-const newP=State.getCollection('groceryProducts').find(p=>p.name==='xyz');
-eq('quick created+marked',[Boolean(newP),State.getCollection('groceryListItems').filter(i=>i.productId===newP?.id).length],[true,1]);
-eq('quick quantity',State.getCollection('groceryListItems').find(i=>i.productId===newP.id).quantity,2.5);
-eq('search cleared, row checked',b.querySelectorAll('.builder-row.is-checked').length,1);
+eq('sin resultados: ir al catálogo',b.querySelector('.builder-body .btn').getAttribute('href'),'#/mandado/productos?q=xyz');
+eq('búsqueda sin altas',State.getCollection('groceryProducts').length,4);
+eq('búsqueda sin compras',State.getCollection('groceryListItems').length,0);
+s.value='leche'; s.dispatchEvent({type:'input'});
+b.querySelector('.builder-toggle').click();
+eq('solo la selección agrega',State.getCollection('groceryListItems').map(i=>i.productVariantId),['v1']);
 // repeat last: close current list, re-render builder
 const Lid=State.getCollection('groceryLists')[0].id;
 State.setCollection('groceryLists',State.getCollection('groceryLists').map(l=>({...l,status:'closed'})));
@@ -140,4 +136,19 @@ rep.click();
 const open=State.getCollection('groceryLists').filter(l=>l.status==='open');
 eq('repeat into new open list',[open.length,State.getCollection('groceryListItems').filter(i=>i.groceryListId===open[0].id).length],[1,1]);
 eq('repeat row checked',b3.querySelectorAll('.builder-row.is-checked').length,1);
+// El alta por formulario (incluido Enter) no debe cambiar la selección ni las listas abiertas.
+const snapshotLists=()=>JSON.stringify([State.getCollection('groceryLists'),State.getCollection('groceryListItems'),State.getSettings().selectedGroceryListId]);
+const beforeCatalog=snapshotLists();
+document.body.children=[];
+const catalogHost=document.createElement('div');
+document.body.appendChild(catalogHost);
+renderGroceryProductsModule(catalogHost);
+catalogHost.querySelector('[data-act="new"]').click();
+const productForm=document.querySelector('.modal-overlay form');
+productForm.querySelector('[name="name"]').value='Avena';
+productForm.querySelector('[name="categoryId"]').value='c1';
+productForm.querySelector('[name="unit"]').value='kg';
+productForm.dispatchEvent({type:'submit',bubbles:true,preventDefault(){}});
+eq('alta en catálogo',State.getCollection('groceryProducts').some(p=>p.name==='Avena'),true);
+eq('alta deja intactas las listas',snapshotLists(),beforeCatalog);
 print(`RESULT pass=${pass} fail=${fail}`);

@@ -3,7 +3,7 @@
 // se dejan pasar intactas sin pasar por 'respondWith' en absoluto — esta app sincroniza datos
 // reales en vivo con Supabase, así que esas peticiones NUNCA deben servirse desde caché.
 
-const CACHE_NAME = 'control-gastos-shell-v22';
+const CACHE_NAME = 'control-gastos-shell-v27';
 
 const APP_SHELL = [
   './',
@@ -39,6 +39,7 @@ const APP_SHELL = [
   './js/core/state.js',
   './js/core/storage.js',
   './js/core/default-units.js',
+  './js/core/sync-summary.js',
   './js/core/table-mapping.js',
   './js/core/table-backend.js',
   './js/core/migrate-to-tables.js',
@@ -98,6 +99,7 @@ const APP_SHELL = [
   './js/modules/grocery/grocery-list.module.js',
   './js/modules/grocery/grocery-list.repository.js',
   './js/modules/grocery/product-import.js',
+  './js/modules/grocery/product-import-file.js',
   './js/modules/grocery/product-variant.repository.js',
   './js/modules/grocery/products.module.js',
   './js/modules/grocery/shopping-item-sheet.js',
@@ -119,6 +121,7 @@ const APP_SHELL = [
   './js/services/unitService.js',
   './js/services/groceryListBuilderService.js',
   './js/services/groceryService.js',
+  './js/services/importDocumentService.js',
   './js/services/movementTemplateService.js',
   './js/services/movementSeriesService.js',
   './js/services/priceService.js',

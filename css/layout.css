@@ -225,3 +225,7 @@
   padding: 6px 14px;
   border-radius: var(--radius-pill);
 }
+
+/* Estado de sincronización siempre visible (js/core/sync-summary.js): el color avisa si hay cambios sin subir. */
+.app-header__saved[data-sync-tone="pending"] { color: var(--color-warning); font-weight: var(--font-weight-medium); }
+.app-header__saved[data-sync-tone="problem"] { color: var(--color-danger); font-weight: var(--font-weight-medium); }

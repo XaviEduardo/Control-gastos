@@ -8,8 +8,7 @@
 import State from '../../core/state.js';
 import StorageService from '../../core/storage.js';
 import { setCurrency } from '../../core/currency.js';
-import { signOut, getSession } from '../../core/auth.js';
-import { migrateToTables, revertToJson } from '../../core/migrate-to-tables.js';
+import { signOut } from '../../core/auth.js';
 import {
   PALETTES, getAppearance, setMode, setPalette,
 } from '../../core/theme.js';
@@ -22,6 +21,11 @@ import { formatDateTime, toISODate } from '../../core/dates.js';
 import { escapeHtml } from '../../core/validators.js';
 import { navigateTo } from '../../core/router.js';
 import { renderMovementTemplatesSection } from './movement-templates-section.js';
+import { renderUnitsSection } from './units-section.js';
+import { renderGroceryProductsModule } from '../grocery/products.module.js';
+import { createCategoryRepository } from '../shared/category-repository.js';
+import { renderCategoryManagerContent } from '../../components/category-manager.js';
+import { describeSync } from '../../core/sync-summary.js';
 import { refreshAppShell } from '../../core/app-refresh.js';
 
 const CURRENCY_OPTIONS = [
@@ -40,7 +44,20 @@ const MODE_OPTIONS = [
 
 const REMINDERS_DAYS_OPTIONS = [3, 7, 14, 30];
 
+const expenseCategoryRepo = createCategoryRepository('expenseCategories');
+const incomeTypeRepo = createCategoryRepository('incomeTypes');
+
+// Hub de configuración: una sección por tema (pestañas en móvil, columna lateral en laptop).
+const HUB_SECTIONS = [
+  { id: 'finance', label: 'Finanzas', icon: 'wallet' },
+  { id: 'grocery', label: 'Mandado', icon: 'cart' },
+  { id: 'appearance', label: 'Apariencia', icon: 'sun' },
+  { id: 'reminders', label: 'Recordatorios', icon: 'bell' },
+  { id: 'data', label: 'Datos y cuenta', icon: 'settings' },
+];
+
 const COLLECTION_LABELS = {
+  units: 'Unidades de medida',
   incomes: 'Ingresos',
   incomeTypes: 'Tipos de ingreso',
   expenses: 'Gastos',
@@ -56,40 +73,58 @@ const COLLECTION_LABELS = {
   budgets: 'Presupuestos',
 };
 
-export function renderSettingsModule(container) {
+export function renderSettingsModule(container, initialSection) {
   let offThemeChange = null;
-  let group = 'Preferencias';
+  let sectionId = initialSection || HUB_SECTIONS[0].id;
   const root = document.createElement('div');
-  root.className = 'module-view';
+  root.className = 'module-view settings-hub';
   container.appendChild(root);
 
-  function render() {
+  function sectionBuilders() {
+    return {
+      finance: [renderPreferencesSection, renderFinanceLinksSection,
+        () => renderCatalogManager('Categorías de gasto', expenseCategoryRepo, 'categoryId', 'expenses', 'gasto'),
+        () => renderCatalogManager('Tipos de ingreso', incomeTypeRepo, 'incomeTypeId', 'incomes', 'ingreso'),
+        () => renderMovementTemplatesSection({ onChange: render })],
+      grocery: [renderCatalogSection, renderMandadoCategorySection, renderGrocerySection, () => renderUnitsSection({ onChange: render })],
+      appearance: [renderAppearanceSection],
+      reminders: [renderRemindersSection],
+      data: [renderSyncSection, renderAccountSection, renderBackupSection, renderDataSection, renderResetSection],
+    };
+  }
+
+  function render({ focusNav = false } = {}) {
     root.innerHTML = '';
     offThemeChange?.();
     offThemeChange = null;
-    const sections = {
-      Preferencias: [renderPreferencesSection, renderAppearanceSection, renderRemindersSection],
-      Catálogos: [renderGrocerySection, () => renderMovementTemplatesSection({ onChange: render })],
-      'Datos y cuenta': [renderAccountSection, renderBackupSection, renderStorageModeSection, renderDataSection, renderResetSection],
-    };
-    const switcher = document.createElement('div');
-    switcher.className = 'filter-switch mb-md';
-    switcher.setAttribute('role', 'group');
-    switcher.setAttribute('aria-label', 'Secciones de configuración');
-    for (const name of Object.keys(sections)) {
+
+    const nav = document.createElement('nav');
+    nav.className = 'settings-nav';
+    nav.setAttribute('aria-label', 'Secciones de configuración');
+    HUB_SECTIONS.forEach((entry) => {
       const button = document.createElement('button');
       button.type = 'button';
-      button.className = 'filter-switch__button';
-      button.textContent = name;
-      button.setAttribute('aria-pressed', String(name === group));
+      button.className = 'settings-nav__item';
+      button.innerHTML = `${iconMarkup(entry.icon, { size: 18 })}<span>${escapeHtml(entry.label)}</span>`;
+      if (entry.id === sectionId) button.setAttribute('aria-current', 'page');
       button.addEventListener('click', () => {
-        group = name;
-        render();
-        root.querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
+        sectionId = entry.id;
+        render({ focusNav: true });
       });
-      switcher.appendChild(button);
-    }
-    root.append(renderHeader(), switcher, ...sections[group].map((section) => section()));
+      nav.appendChild(button);
+    });
+
+    const content = document.createElement('div');
+    content.className = 'settings-hub__content';
+    content.setAttribute('role', 'region');
+    content.setAttribute('aria-label', HUB_SECTIONS.find((entry) => entry.id === sectionId).label);
+    sectionBuilders()[sectionId].forEach((builder) => content.appendChild(builder()));
+
+    const layout = document.createElement('div');
+    layout.className = 'settings-hub__layout';
+    layout.append(nav, content);
+    root.append(renderHeader(), layout);
+    if (focusNav) root.querySelector('[aria-current="page"]').focus({ preventScroll: true });
   }
 
   function renderHeader() {
@@ -97,7 +132,7 @@ export function renderSettingsModule(container) {
     wrap.className = 'dashboard-header mb-md';
     wrap.innerHTML = `
       <div class="dashboard-header__eyebrow">Configuración</div>
-      <h2 class="dashboard-header__title">Preferencias y datos</h2>
+      <h2 class="dashboard-header__title">Ajustes de tu cuenta</h2>
     `;
     return wrap;
   }
@@ -151,14 +186,56 @@ export function renderSettingsModule(container) {
     return row;
   }
 
-  // ---------- Mandado: accesos al catálogo (Categorías/Tiendas ya no están en el sidebar) ----------
+  // ---------- Mandado ----------
+  // Catálogo (alta/edición de productos, presentaciones, precio y unidad): la misma pantalla de
+  // siempre, montada aquí. Registrar un producto nunca lo agrega a la lista; la lista se arma en
+  // Mandado > Agregar productos.
+
+  function renderCatalogSection() {
+    const section = document.createElement('div');
+    section.className = 'settings-section mb-md';
+    section.innerHTML = '<div class="settings-section__title">Catálogo de productos</div>';
+    const host = document.createElement('div');
+    host.className = 'settings-embed';
+    renderGroceryProductsModule(host);
+    section.appendChild(host);
+    return section;
+  }
 
   function renderGrocerySection() {
-    return renderSection('Mandado', [
-      settingsActionRow({ icon: 'box', title: 'Catálogo de productos', subtitle: 'Alta, precios habituales e importación', onAction: () => navigateTo('/mandado/productos') }),
+    return renderSection('Categorías, tiendas y listas', [
       settingsActionRow({ icon: 'tag', title: 'Categorías de mandado', subtitle: 'Organiza tus productos', onAction: () => navigateTo('/mandado/categorias') }),
-      settingsActionRow({ icon: 'store', title: 'Tiendas', subtitle: 'Cadenas y sucursales', onAction: () => navigateTo('/mandado/tiendas') }),
+      settingsActionRow({ icon: 'store', title: 'Tiendas y sucursales', subtitle: 'Cadenas y sucursales', onAction: () => navigateTo('/mandado/tiendas') }),
+      settingsActionRow({ icon: 'cart', title: 'Armar mi lista', subtitle: 'Elige entre los productos del catálogo', onAction: () => navigateTo('/mandado/armar') }),
     ]);
+  }
+
+  function renderMandadoCategorySection() {
+    return renderSection('Mandado en tus finanzas', [renderMandadoCategoryRow()]);
+  }
+
+  // ---------- Finanzas ----------
+
+  function renderFinanceLinksSection() {
+    return renderSection('Presupuesto', [
+      settingsActionRow({ icon: 'target', title: 'Presupuesto', subtitle: 'Límites semanales, mensuales y por categoría', onAction: () => navigateTo('/presupuesto') }),
+    ]);
+  }
+
+  // Categorías de gasto / tipos de ingreso: mismo administrador que usaban Gastos e Ingresos.
+  function renderCatalogManager(title, repository, refField, collection, noun) {
+    const countOf = (item) => {
+      const count = State.getCollection(collection).filter((entry) => entry[refField] === item.id).length;
+      return `${count} ${noun}${count === 1 ? '' : 's'}`;
+    };
+    const section = document.createElement('div');
+    section.className = 'settings-section mb-md';
+    section.innerHTML = `<div class="settings-section__title">${escapeHtml(title)}</div>`;
+    const panel = document.createElement('div');
+    panel.className = 'settings-list settings-panel';
+    panel.appendChild(renderCategoryManagerContent({ repository, itemCount: countOf }));
+    section.appendChild(panel);
+    return section;
   }
 
   // ---------- Preferencias ----------
@@ -178,7 +255,7 @@ export function renderSettingsModule(container) {
     });
 
     const row = settingsControlRow({ icon: 'wallet', title: 'Moneda', control: select });
-    return renderSection('Preferencias', [row, renderMandadoCategoryRow()]);
+    return renderSection('Moneda', [row]);
   }
 
   // Categoría de gasto que cuenta como "mandado" (Dashboard/Semana/Mes/presupuesto de mandado y
@@ -336,16 +413,7 @@ export function renderSettingsModule(container) {
 
   function renderDataSection() {
     const { sizeKB, counts, lastUpdated, sync } = storageStats();
-    const SYNC_TEXT = {
-      syncing: 'sincronizando...',
-      error: 'guardado local - pendiente de nube',
-      offline: 'sin conexión - guardado local',
-      auth: 'sesión terminada - guardado local',
-      conflict: 'conflicto de sincronización - pendiente de decidir',
-      stale: 'pestaña desactualizada - recarga para seguir guardando',
-    };
-    const syncText = SYNC_TEXT[sync.state]
-      || (sync.dirty ? 'guardado local - pendiente de nube' : 'sincronizado con la nube');
+    const syncText = describeSync(sync).text || 'sincronizado con la nube';
     const lastUpdatedText = lastUpdated ? formatDateTime(lastUpdated) : 'todavía no se ha guardado nada';
 
     const row = document.createElement('div');
@@ -487,87 +555,35 @@ export function renderSettingsModule(container) {
     setTimeout(() => window.location.reload(), 700);
   }
 
-  // ---------- Almacenamiento: documento JSON o tablas ----------
-  // La migración vive en core/migrate-to-tables.js (verifica antes de cambiar el modo). Aquí solo
-  // se guía al usuario: respaldo descargado -> confirmación -> progreso -> resultado.
+  // ---------- Sincronización ----------
+  // Estado en vivo (mismo texto que el encabezado) y aviso de que limpiar los datos del navegador
+  // pierde lo que aún no se subió.
 
-  let storageBusy = false;
-
-  async function showStorageFailure(result) {
-    const details = (result.details || []).slice(0, 8).map((d) => `<li>${escapeHtml(d)}</li>`).join('');
-    await confirmDialog({
-      title: 'No se cambió el modo de almacenamiento',
-      message: `${escapeHtml(result.message)}${details ? `</p><ul>${details}</ul><p>` : ''}`,
-      confirmText: 'Entendido',
-      cancelText: 'Cerrar',
-    });
-  }
-
-  async function runStorageSwitch(toTables) {
-    if (storageBusy) return;
-    const confirmed = await confirmDialog(toTables ? {
-      title: 'Migrar a tablas',
-      message: 'Se descargará un respaldo de tus datos y luego se copiarán a tablas de la base de datos, verificando conteos y sumas. Tu documento actual no se borra. Antes debes haber ejecutado supabase/schema-tables.sql en el SQL Editor de Supabase. No edites datos mientras dura el proceso.',
-      confirmText: 'Descargar respaldo y migrar',
-    } : {
-      title: 'Volver al modo JSON',
-      message: 'Se reconstruirá tu documento JSON desde las tablas, se verificará y se usará de nuevo como fuente de datos. Las tablas se conservan.',
-      confirmText: 'Volver al modo JSON',
-    });
-    if (!confirmed) return;
-    storageBusy = true;
-    try {
-      const session = await getSession();
-      const userId = session?.user?.id;
-      if (!userId) {
-        showToast('No hay una sesión activa.', { type: 'error' });
-        return;
-      }
-      // Sin respaldo generado no se avanza (migrateToTables lo exige).
-      const backupDownloaded = toTables ? exportBackup() === true : true;
-      const onProgress = (message) => showToast(message);
-      const result = toTables
-        ? await migrateToTables({ storage: StorageService, userId, backupDownloaded, onProgress })
-        : await revertToJson({ storage: StorageService, userId, onProgress });
-      if (!result.ok) {
-        await showStorageFailure(result);
-        return;
-      }
-      showToast(toTables ? 'Migración verificada. Recargando la aplicación…' : 'Modo JSON restaurado. Recargando la aplicación…');
-      await refreshAppShell();
-      setTimeout(() => window.location.reload(), 900);
-    } finally {
-      storageBusy = false;
-    }
-  }
-
-  function renderStorageModeSection() {
-    const tables = StorageService.getStorageMode() === 'tables';
-    const info = document.createElement('div');
-    info.className = 'settings-row';
-    info.innerHTML = `
+  function renderSyncSection() {
+    const sync = StorageService.getSyncStatus();
+    const lastUpdated = StorageService.getLastUpdated();
+    const { text, tone } = describeSync(sync, { lastUpdatedText: lastUpdated ? formatDateTime(lastUpdated) : '' });
+    const pending = sync.pendingChanges || 0;
+    const row = document.createElement('div');
+    row.className = 'settings-row';
+    row.innerHTML = `
       <span class="kpi-card__icon">${iconMarkup('bar-chart', { size: 18 })}</span>
       <span class="settings-row__body">
-        <span class="settings-row__title">Modo de almacenamiento</span>
-        <span class="settings-row__subtitle">${tables
-          ? 'Tablas de base de datos: cada ingreso, gasto y precio es una fila con integridad y seguridad por usuario.'
-          : 'Documento JSON: todos tus datos viven en una sola fila de la nube.'}</span>
+        <span class="settings-row__title">Sincronización</span>
+        <span class="settings-row__subtitle" data-sync-tone="${tone}">${escapeHtml(text || 'Sin cambios todavía')}</span>
+        <span class="settings-row__subtitle">Almacenamiento: ${StorageService.getStorageMode() === 'tables' ? 'tablas de base de datos' : 'documento en la nube'}</span>
       </span>
     `;
-    const action = tables
-      ? settingsActionRow({
-        icon: 'arrow-down-right',
-        title: 'Volver al modo JSON',
-        subtitle: 'Reconstruye y verifica el documento desde las tablas',
-        onAction: () => runStorageSwitch(false),
-      })
-      : settingsActionRow({
-        icon: 'arrow-up-right',
-        title: 'Migrar a tablas',
-        subtitle: 'Descarga un respaldo, copia a tablas y verifica antes de cambiar',
-        onAction: () => runStorageSwitch(true),
-      });
-    return renderSection('Almacenamiento', [info, action]);
+    const warning = document.createElement('div');
+    warning.className = 'settings-row';
+    warning.innerHTML = `
+      <span class="kpi-card__icon">${iconMarkup('bell', { size: 18 })}</span>
+      <span class="settings-row__body">
+        <span class="settings-row__title">Antes de borrar los datos del navegador</span>
+        <span class="settings-row__subtitle">Tus datos viven en la nube y este dispositivo guarda una copia. Si limpias los datos del navegador con cambios sin sincronizar${pending ? ` (ahora hay ${pending})` : ''}, esos cambios se pierden. Espera a ver «Sincronizado» arriba o exporta un respaldo.</span>
+      </span>
+    `;
+    return renderSection('Sincronización', [row, warning]);
   }
 
   // ---------- Restablecer ----------

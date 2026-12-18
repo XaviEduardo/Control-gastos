@@ -716,7 +716,7 @@ drop trigger if exists trg_user_settings_updated_at on public.user_settings;
 create trigger trg_user_settings_updated_at before insert or update on public.user_settings
   for each row execute function public.set_updated_at();
 
--- ---------- units: catálogo de unidades por usuario (UI editable en la Fase 2) ----------
+-- ---------- units: unidades de medida del usuario (colección editable en Configuración > Mandado) ----------
 create table if not exists public.units (
   id uuid primary key,
   user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
@@ -727,10 +727,14 @@ create table if not exists public.units (
   base_label text not null,
   status text not null default 'active' check (status in ('active', 'inactive')),
   extra jsonb not null default '{}'::jsonb,
+  position integer not null default 0,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   deleted_at timestamptz
 );
+-- Unidades editables: `units` pasó a ser una colección del documento (orden por `position`).
+-- Para bases ya creadas antes de este cambio (aditivo e idempotente):
+alter table public.units add column if not exists position integer not null default 0;
 comment on table public.units is 'Unidades de medida del usuario: factor para convertir a la unidad base de su dimensión.';
 create unique index if not exists uq_units_user_code on public.units (user_id, code) where deleted_at is null;
 alter table public.units enable row level security;

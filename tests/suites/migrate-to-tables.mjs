@@ -71,9 +71,9 @@ print('--- M1 éxito con verificación');
   check('M1 conteos por colección', res.counts.incomes === 2 && res.counts.expenses === 3 && res.counts.prices === 2 && res.counts.groceryListItems === 2 && res.counts.productVariants === 3);
   check('M1 sumas de montos', res.cents.incomes === 1280050 && res.cents.expenses === 744234 && res.cents.prices === 4325 && res.cents.groceryListItems === 3775);
   check('M1 tablas llenas', live('incomes').length === 2 && live('expenses').length === 3 && live('prices').length === 2 && live('user_settings').length === 1 && live('store_branches').length === 2 && live('legacy_stores').length === 1);
-  check('M1 storage_meta', metaRow().storage_mode === 'tables' && metaRow().doc_version === 8 && metaRow().migrated_at && metaRow().counts.expenses === 3);
+  check('M1 storage_meta', metaRow().storage_mode === 'tables' && metaRow().doc_version === 9 && metaRow().migrated_at && metaRow().counts.expenses === 3);
   check('M1 app_data NO se borra ni cambia', JSON.stringify(cloud.rows.get(U)) === appDataBefore);
-  check('M1 catálogos sembrados', live('units').length === 6 && live('payment_methods').length === 2 && live('payment_methods').map((r) => r.name).sort().join() === 'Transferencia,efectivo');
+  check('M1 catálogos sembrados', live('units').length === 7 && live('payment_methods').length === 2 && live('payment_methods').map((r) => r.name).sort().join() === 'Transferencia,efectivo');
   check('M1 StorageService ya en modo tablas y sin escribir', S.getStorageMode() === 'tables' && (S.set('incomes', []), live('incomes').length === 2));
   check('M1 caché y outbox locales limpios', dev.ls.getItem(`control-gastos:data:${U}`) === null && dev.ls.getItem(`control-gastos:outbox:${U}`) === null && dev.ls.getItem(`control-gastos:mode:${U}`) === 'tables');
   check('M1 el tema local no se toca', dev.ls.getItem('cg:appearance') === '{"mode":"dark"}');
@@ -128,7 +128,7 @@ print('--- M4 reintento idempotente');
   reset();
   const { S } = await bootRich();
   let failures = 1;
-  cloud.tfail = (op, table) => (op === 'upsert' && table === 'units' && failures-- > 0 ? { data: null, error: { code: '', message: 'boom' }, status: 500 } : null);
+  cloud.tfail = (op, table) => (op === 'upsert' && table === 'payment_methods' && failures-- > 0 ? { data: null, error: { code: '', message: 'boom' }, status: 500 } : null);
   const first = await migrateToTables({ storage: S, userId: U, backupDownloaded: true });
   check('M4 fallo a mitad: no cambia el modo', first.ok === false && first.code === 'error' && metaRow() === null && S.getStorageMode() === 'json');
   check('M4 las tablas quedaron parcialmente llenas', live('expenses').length === 3);
@@ -137,7 +137,7 @@ print('--- M4 reintento idempotente');
   check('M4 el reintento termina', second.ok === true && metaRow().storage_mode === 'tables');
   const docUpserts = cloud.tlog.filter((e) => e.op === 'upsert' && !['units', 'payment_methods', 'storage_meta'].includes(e.table));
   check('M4 el reintento no vuelve a subir filas iguales', docUpserts.length === 0, JSON.stringify(docUpserts));
-  check('M4 sin duplicados', rows('incomes').length === 2 && rows('expenses').length === 3 && rows('units').length === 6 && rows('payment_methods').length === 2);
+  check('M4 sin duplicados', rows('incomes').length === 2 && rows('expenses').length === 3 && rows('units').length === 7 && rows('payment_methods').length === 2);
 }
 
 // ---------- precondiciones ----------
@@ -187,7 +187,7 @@ print('--- M6 ids legados');
   check('M6 migra con ids no UUID', res.ok === true, JSON.stringify(res));
   check('M6 todas las filas con uuid y FK consistentes', live('expenses').every((r) => /^[0-9a-f-]{36}$/.test(r.id)) && live('expenses').find((r) => r.description === 'Mandado semanal').category_id === live('expense_categories').find((r) => r.name === 'Mandado').id);
   const after = await boot('laptop', { init: false }); await runTimers();
-  check('M6 ids originales recuperados', B.compareDocuments(replaced, after.S.exportData()).length === 0 && after.S.get('expenseCategories').some((c) => c.id === 'cat-mandado') && after.S.getSettings().mandadoCategoryId === 'cat-mandado');
+  check('M6 ids originales recuperados', B.compareDocuments(replaced, after.S.exportData()).length === 0, JSON.stringify(B.compareDocuments(replaced, after.S.exportData()))); check('M6 ids originales recuperados (categoría)', after.S.get('expenseCategories').some((c) => c.id === 'cat-mandado') && after.S.getSettings().mandadoCategoryId === 'cat-mandado');
 }
 
 // ---------- volver a JSON ----------

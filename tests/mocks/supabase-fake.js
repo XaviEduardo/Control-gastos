@@ -89,9 +89,10 @@ class TQ {
   update(v) { this.op = 'update'; this.val = v; return this; }
   delete() { this.op = 'delete'; return this; }
   eq(c, v) { this.filters.push((r) => r[c] === v); return this; }
-  is(c, v) { this.filters.push((r) => (v === null ? r[c] === null || r[c] === undefined : r[c] === v)); return this; }
+  noCol(c) { const def = TDEFS.get(this.table); if (def && def.pk !== 'id' && (c === 'deleted_at' || c === 'id')) this.badCol = this.badCol || c; }
+  is(c, v) { this.noCol(c); this.filters.push((r) => (v === null ? r[c] === null || r[c] === undefined : r[c] === v)); return this; }
   in(c, list) { this.filters.push((r) => list.includes(r[c])); return this; }
-  order(c) { this.orders.push(c); return this; }
+  order(c) { this.noCol(c); this.orders.push(c); return this; }
   range(a, b) { this.from = a; this.to = b; return this; }
   limit(n) { this.max = n; return this; }
   maybeSingle() { this.single = true; return this; }
@@ -127,6 +128,7 @@ class TQ {
   exec() {
     cloud.tlog.push({ op: this.op, table: this.table, n: Array.isArray(this.val) ? this.val.length : 0 });
     if (cloud.down) return netErr();
+    if (this.badCol) return pgErr('42703', `column ${this.table}.${this.badCol} does not exist`, 400);
     const info = TDEFS.get(this.table);
     if (!cloud.tablesEnabled || !info || (cloud.missing && cloud.missing.has(this.table))) return pgErr('42P01', `relation "public.${this.table}" does not exist`, 404);
     if (cloud.tfail) { const failure = cloud.tfail(this.op, this.table, this.val); if (failure) return failure; }

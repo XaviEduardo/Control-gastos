@@ -9,7 +9,7 @@ import GroceryListItemRepository from './grocery-list-item.repository.js';
 import ExpenseRepository from '../expenses/expense.repository.js';
 import { itemsForList } from '../../services/groceryService.js';
 import {
-  catalogEntries, setListItemQuantity, shoppingProgress, finishShopping, updateListItem, removeListItem, restoreListItem,
+  catalogEntries, setListItemQuantity, shoppingProgress, finishShopping, updateListItem, removeListItem, restoreListItem, clearListItems,
 } from '../../services/groceryListBuilderService.js';
 import { renderEmptyState } from '../../components/empty-state.js';
 import { createActionMenu, ensureActionMenuOutsideClick } from '../../components/action-menu.js';
@@ -165,8 +165,8 @@ export function renderGroceryListModule(container) {
       const groups = catalogEntries({ search: term, listId: selectedListId });
       const matches = groups.flatMap((group) => group.entries).slice(0, 5);
       if (!matches.length) {
-        submit.textContent = 'Crear';
-        results.textContent = 'Producto nuevo. Elige la cantidad y la unidad al crearlo.';
+        submit.textContent = 'Catálogo';
+        results.textContent = 'Sin coincidencias. Puedes registrar o activar el producto en Configuración → Mandado.';
       }
       matches.forEach((entry) => {
         const button = document.createElement('button');
@@ -186,7 +186,8 @@ export function renderGroceryListModule(container) {
       event.preventDefault();
       const term = search.value.trim();
       const query = term ? `?q=${encodeURIComponent(term)}` : '';
-      navigateTo(`/mandado/armar${query}`);
+      const missing = term && !catalogEntries({ search: term, listId: selectedListId }).length;
+      navigateTo((missing ? '/mandado/productos' : '/mandado/armar') + query);
     });
     return form;
   }
@@ -266,6 +267,23 @@ export function renderGroceryListModule(container) {
           render();
         },
       },
+      ...(open && itemsForList(list.id).length ? [{
+        label: 'Vaciar lista',
+        danger: true,
+        onClick: async () => {
+          const count = itemsForList(list.id).length;
+          const confirmed = await confirmDialog({
+            title: 'Vaciar lista',
+            message: `¿Quitar los ${count} productos de "${escapeHtml(list.name)}"? Los productos siguen en tu catálogo y la lista se conserva vacía.`,
+            confirmText: 'Vaciar lista',
+            danger: true,
+          });
+          if (!confirmed) return;
+          clearListItems(list.id);
+          showToast('Lista vaciada');
+          render();
+        },
+      }] : []),
       {
         label: 'Eliminar lista',
         danger: true,

@@ -705,7 +705,20 @@ async function uploadTables(userId, source = doc) {
   if (userId !== currentUserId || !canUpload() || !source) return 'skipped';
   const sent = JSON.parse(JSON.stringify(outbox));
   if (TableBackend.countChanges(sent) === 0 && !needsVersionWrite) return 'empty';
-  if (TableBackend.countChanges(sent) > 0) await TableBackend.pushChanges(userId, sent, source);
+  if (TableBackend.countChanges(sent) > 0) {
+    try {
+      await TableBackend.pushChanges(userId, sent, source);
+    } catch (error) {
+      // Autorreparación: una fila hija (p. ej. un producto) apunta a un padre (categoría) que la nube
+      // ya no tiene aunque la caché local lo da por subido (restablecer, borrado manual en Supabase,
+      // otro dispositivo). Se sube el documento completo en orden de dependencias (idempotente)
+      // y la cola deja de atascarse.
+      if (error?.code !== '23503' && !/violates foreign key/i.test(error?.message || '')) throw error;
+      const everything = TableBackend.advanceSnapshot(TableBackend.makeSnapshot({}), source);
+      await TableBackend.pushChanges(userId, everything, source);
+      removeSentFromOutbox(everything);
+    }
+  }
   if (needsVersionWrite) {
     await TableBackend.writeMeta(userId, { storage_mode: 'tables', doc_version: CURRENT_VERSION });
     needsVersionWrite = false;
@@ -1041,9 +1054,10 @@ function migrateV8ToV9(doc) {
     ['productVariants', 'presentationUnit'], ['groceryProducts', 'preferredUnit']].forEach(([key, field]) => {
     (Array.isArray(doc[key]) ? doc[key] : []).forEach((item) => { if (item && item[field]) used.add(item[field]); });
   });
+  const seedAll = units.length === 0;
   defaultUnits().forEach((unit) => {
     if (codes.has(unit.code)) return;
-    if (units.length === 0 || used.has(unit.code)) units.push(unit);
+    if (seedAll || used.has(unit.code)) units.push(unit);
   });
   return { ...doc, units };
 }

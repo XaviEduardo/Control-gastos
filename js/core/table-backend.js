@@ -126,7 +126,11 @@ export async function loadAll(userId) {
   await ensureSession(userId);
   const [lists, settingsRows, metaRow] = await Promise.all([
     Promise.all(COLLECTIONS.map((d) => fetchAllRows(d.table, userId))),
-    fetchAllRows(SETTINGS.table, userId),
+    // user_settings tiene una sola fila por usuario (PK user_id): sin `id` ni `deleted_at`.
+    supabase.from(SETTINGS.table).select('*').eq('user_id', userId).limit(1).then(({ data, error, status }) => {
+      if (error) throw remoteError(error, status);
+      return Array.isArray(data) ? data : [];
+    }),
     supabase.from('storage_meta').select('*').eq('user_id', userId).maybeSingle()
       .then(({ data, error }) => (error ? null : data)),
   ]);

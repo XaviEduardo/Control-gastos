@@ -1,4 +1,4 @@
-// Documento "rico" de prueba (versión 8) con TODAS las colecciones, ids UUID válidos y casos
+// Documento "rico" de prueba (versión 9) con TODAS las colecciones, ids UUID válidos y casos
 // borde: campos legados, ausente vs null, regla personalizada, referencias a registros eliminados.
 export const uid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const T0 = '2026-03-01T10:00:00.000Z';
@@ -6,7 +6,7 @@ const T1 = '2026-03-02T11:30:15.250Z';
 
 export function makeRichDoc() {
   return {
-    version: 8,
+    version: 9,
     lastUpdated: T1,
     settings: {
       currency: 'MXN',
@@ -115,6 +115,15 @@ export function makeRichDoc() {
         id: uid(91), productId: uid(41), productVariantId: null, storeId: uid(99), branchId: uid(99), price: 24, unit: 'ml', quantity: 500,
         date: '2026-02-20', notes: 'oferta', source: 'manual', groceryListItemId: null, createdAt: T0,
       },
+    ],
+    units: [
+      { id: 'unit|kg', code: 'kg', name: 'Kilogramo', label: 'kg', dimension: 'mass', toBaseFactor: 1, baseLabel: 'kg', status: 'active' },
+      { id: 'unit|g', code: 'g', name: 'Gramo', label: 'g', dimension: 'mass', toBaseFactor: 0.001, baseLabel: 'kg', status: 'active' },
+      { id: 'unit|l', code: 'l', name: 'Litro', label: 'L', dimension: 'volume', toBaseFactor: 1, baseLabel: 'L', status: 'active' },
+      { id: 'unit|ml', code: 'ml', name: 'Mililitro', label: 'ml', dimension: 'volume', toBaseFactor: 0.001, baseLabel: 'L', status: 'active' },
+      { id: 'unit|pza', code: 'pza', name: 'Pieza', label: 'pza', dimension: 'piece', toBaseFactor: 1, baseLabel: 'pza', status: 'active' },
+      { id: 'unit|paquete', code: 'paquete', name: 'Paquete', label: 'paquete', dimension: 'pack', toBaseFactor: 1, baseLabel: 'paquete', status: 'active' },
+      { id: uid(120), code: 'lb', name: 'Libra', label: 'lb', dimension: 'mass', toBaseFactor: 0.4536, baseLabel: 'kg', status: 'inactive' },
     ],
     budgets: [
       { id: uid(95), scope: 'monthly', categoryId: null, amount: 15000, createdAt: T0, updatedAt: T0 },

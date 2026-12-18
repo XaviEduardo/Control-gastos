@@ -163,8 +163,10 @@ check('rowCents list items', rowCents('groceryListItems', toRow('groceryListItem
   COLLECTIONS.forEach((d) => (seed[d.key] || []).forEach((item) => { if (!same(roundTrip(d.key, item, sctx), item)) all = false; }));
   check('seed: round-trip de todas las colecciones', all);
   check('seed: settings', same(roundTrip('settings', seed.settings, sctx), seed.settings));
-  const row = toRow('groceryListItems', seed.groceryListItems[0], USER, { ctx: sctx });
-  check('seed: FK de item apunta a lista y producto', row.grocery_list_id === dbId(seed.groceryLists[0].id, USER) && row.product_id === dbId(seed.groceryProducts[0].id, USER));
+  check('inicio sin productos ni compras de ejemplo', [seed.groceryLists, seed.groceryProducts, seed.groceryListItems].every(items => items.length === 0));
+  const item = rich.groceryListItems[0];
+  const row = toRow('groceryListItems', item, USER, { ctx });
+  check('FK de item apunta a lista y producto', row.grocery_list_id === dbId(item.groceryListId, USER) && row.product_id === dbId(item.productId, USER));
 }
 
 // ---- orden de dependencias ----
@@ -174,7 +176,7 @@ check('rowCents list items', rowCents('groceryListItems', toRow('groceryListItem
   COLLECTIONS.forEach((d) => d.cols.filter((c) => c.type === 'ref').forEach((c) => { if (!(position[c.ref] < position[d.key])) { ok = false; print(`orden: ${d.key}.${c.key} -> ${c.ref}`); } }));
   check('padres antes que hijos', ok);
   check('ajustes depende de categorías de gasto', position.expenseCategories < COLLECTIONS.length && SETTINGS.cols.some((c) => c.ref === 'expenseCategories'));
-  check('16 colecciones (15 + stores heredado)', COLLECTIONS.length === 16 && new Set(COLLECTIONS.map((d) => d.table)).size === 16);
+  check('17 colecciones (16 + unidades)', COLLECTIONS.length === 17 && new Set(COLLECTIONS.map((d) => d.table)).size === 17);
 }
 
 // ---- el SQL cubre todas las tablas y columnas del mapeo ----
@@ -193,7 +195,7 @@ check('rowCents list items', rowCents('groceryListItems', toRow('groceryListItem
     check(`sql: comment ${d.table}`, sql.includes(`comment on table public.${d.table} is`));
     d.cols.filter((c) => c.type === 'ref').forEach((c) => check(`sql: FK+índice ${d.table}.${c.column}`, sql.includes(`create index if not exists idx_${d.table}_${c.column} on`)));
   });
-  ['storage_meta', 'units', 'payment_methods'].forEach((t) => check(`sql: tabla ${t}`, block(t) !== null && sql.includes(`alter table public.${t} enable row level security;`)));
+  ['storage_meta', 'payment_methods'].forEach((t) => check(`sql: tabla ${t}`, block(t) !== null && sql.includes(`alter table public.${t} enable row level security;`)));
   check('sql: unidades con dimensión', /dimension in \('mass', 'volume', 'piece', 'pack'\)/.test(sql));
   check('sql: storage_mode', /storage_mode in \('json', 'tables'\)/.test(sql));
   check('sql: no toca app_data', !/(create|alter|drop|insert|update|delete)[^;]*public\.app_data/i.test(sql));

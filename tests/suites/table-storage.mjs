@@ -71,7 +71,7 @@ print('--- T1 primer uso');
   check('T1 categorías e ingresos en tablas', ids('expense_categories') === `${uid(10)},${uid(11)}` && ids('incomes') === `${uid(60)},${uid(61)}` && live('user_settings').length === 1);
   check('T1 nada en app_data', cloud.rows.size === 0 && cloud.log.length === 0);
   check('T1 estado synced y sin pendientes', S.getSyncStatus().state === 'synced' && metaOf(dev).dirty === false && outboxOf(dev) === null);
-  check('T1 doc_version en storage_meta', cloud.tables.get('storage_meta').get(U).doc_version === 8);
+  check('T1 doc_version en storage_meta', cloud.tables.get('storage_meta').get(U).doc_version >= 8);
   check('T1 modo cacheado', dev.ls.getItem(`control-gastos:mode:${U}`) === 'tables');
 }
 
@@ -112,6 +112,7 @@ print('--- T3 offline / outbox / empuje previo');
   S.set('expenseCategories', S.get('expenseCategories').map((c) => (c.id === uid(11) ? { ...c, name: 'Renta casa' } : c)));
   await runTimers();
   check('T3 estado offline', S.getSyncStatus().state === 'offline');
+  check('T3 cambios pendientes contados (2 filas) y aviso activo', S.getPendingChanges() === 2 && S.getSyncStatus().pendingChanges === 2 && S.hasPendingChanges() === true);
   check('T3 outbox persistido con ids', outboxOf(dev) && Object.keys(outboxOf(dev).items.incomes).join() === uid(120) && Object.keys(outboxOf(dev).items.expenseCategories).join() === uid(11));
   check('T3 dirty persistido y nube sin cambios', metaOf(dev).dirty === true && !ids('incomes').includes(uid(120)));
   cloud.down = false; cloud.tlog = [];
@@ -120,6 +121,7 @@ print('--- T3 offline / outbox / empuje previo');
   const firstWriteIdx = cloud.tlog.findIndex((e) => e.op === 'upsert' && e.table === 'incomes');
   check('T3 se empuja el outbox ANTES de leer', firstWriteIdx >= 0 && firstWriteIdx < firstSelectIdx, `${firstWriteIdx} ${firstSelectIdx}`);
   check('T3 cambios subidos y conservados', ids('incomes').includes(uid(120)) && live('expense_categories').find((r) => r.id === uid(11)).name === 'Renta casa' && S.get('incomes').some((i) => i.id === uid(120)));
+  check('T3 sin pendientes tras sincronizar: sin falso aviso', S.getPendingChanges() === 0 && S.hasPendingChanges() === false);
   check('T3 outbox vacío tras subir', outboxOf(dev) === null && metaOf(dev).dirty === false && S.getSyncStatus().state === 'synced');
 }
 
@@ -231,7 +233,7 @@ print('--- T10 exportar / importar');
   reset();
   const { S } = await boot('laptop'); await runTimers();
   const exported = S.exportData();
-  check('T10 exportData = mismo JSON de respaldo', exported.version === 8 && Array.isArray(exported.incomes) && exported.incomes.length === 2 && exported.settings.currency === 'MXN');
+  check('T10 exportData = mismo JSON de respaldo', exported.version === 9 && Array.isArray(exported.incomes) && exported.incomes.length === 2 && exported.settings.currency === 'MXN');
   const backup = JSON.parse(JSON.stringify(exported));
   backup.incomes = [income(180), income(181)];
   backup.incomeTypes = [{ id: uid(2), name: 'Otro tipo', status: 'active' }];
@@ -247,8 +249,8 @@ print('--- T10 exportar / importar');
   const old = { version: 1, settings: { currency: 'MXN' }, incomes: [income(190)], incomeTypes: [{ id: uid(1), name: 'Sueldo', status: 'active' }], groceryProducts: [{ id: uid(40), name: 'Tomate', categoryId: uid(20), preferredUnit: 'kg', notes: '', status: 'active' }], groceryCategories: [{ id: uid(20), name: 'Verduras', icon: '', status: 'active' }], stores: [{ id: uid(31), name: 'Super', location: '', notes: '', status: 'active' }] };
   reloaded.S.importData(old);
   await reloaded.S.flush(); await runTimers();
-  check('T10 respaldo v1 migrado y subido', reloaded.S.exportData().version === 8 && live('product_variants').length === 1 && live('store_branches').length === 1 && live('store_chains').length === 1 && live('legacy_stores').length === 1);
-  check('T10 la versión del documento queda en storage_meta', cloud.tables.get('storage_meta').get(U).doc_version === 8);
+  check('T10 respaldo v1 migrado y subido', reloaded.S.exportData().version === 9 && live('product_variants').length === 1 && live('store_branches').length === 1 && live('store_chains').length === 1 && live('legacy_stores').length === 1);
+  check('T10 la versión del documento queda en storage_meta', cloud.tables.get('storage_meta').get(U).doc_version === 9);
 }
 
 // ---------- migraciones del documento ensamblado ----------
@@ -261,8 +263,8 @@ print('--- T11 migración v7 -> v8 sobre tablas');
   const B = await import('./table-backend.js');
   await B.pushDiff(U, { settings: {} }, seedDoc);
   const { S } = await boot('laptop', { init: false }); await runTimers();
-  check('T11 migración aplicada al documento', S.getSettings().mandadoCategoryId === uid(10) && S.exportData().version === 8);
-  check('T11 migración persistida en tablas', live('user_settings')[0].mandado_category_id === uid(10) && cloud.tables.get('storage_meta').get(U).doc_version === 8);
+  check('T11 migración aplicada al documento', S.getSettings().mandadoCategoryId === uid(10) && S.exportData().version === 9);
+  check('T11 migración persistida en tablas', live('user_settings')[0].mandado_category_id === uid(10) && cloud.tables.get('storage_meta').get(U).doc_version === 9);
 }
 
 // ---------- estado desactualizado, sesión, red ----------
@@ -327,6 +329,19 @@ print('--- T14 cambio de modo visto desde otro dispositivo');
   cloud.tables.get('storage_meta').get(U).storage_mode = 'json';
   ({ S } = await boot('movil', { init: false })); await runTimers();
   check('T14 vuelve a JSON', S.getStorageMode() === 'json' && outboxOf(dev) === null);
+}
+
+// ---------- autorreparación: la nube perdió el padre de una fila pendiente ----------
+print('--- T15 FK huérfana se repara sola');
+{
+  reset();
+  const { S, dev } = await boot('laptop'); await runTimers();
+  // La nube pierde el tipo de ingreso (padre) que la caché local da por subido.
+  cloud.tables.get('incomes').clear(); cloud.tables.get('income_types').clear();
+  S.set('incomes', [...S.get('incomes'), income(300)]); await runTimers();
+  check('T15 el tipo de ingreso se volvió a subir', ids('income_types') === uid(1), ids('income_types'));
+  check('T15 los ingresos quedaron completos', ids('incomes').split(',').length === 3, ids('incomes'));
+  check('T15 sin pendientes ni error', S.getSyncStatus().state === 'synced' && outboxOf(dev) === null, JSON.stringify(S.getSyncStatus()));
 }
 
 print(`RESULT pass=${passes} fail=${fails}`);

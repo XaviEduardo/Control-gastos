@@ -2,7 +2,7 @@
 // upsert por lotes, orden de dependencias, borrado suave, dos usuarios, fallos a mitad de subida).
 import { cloud, supabase } from './supabaseClient.js';
 import * as B from './table-backend.js';
-import { COLLECTIONS } from './table-mapping.js';
+import { COLLECTIONS, derivedUuid } from './table-mapping.js';
 import { makeRichDoc, makeBigDoc, uid } from './rich-doc.mjs';
 
 let pass = 0; let fail = 0;
@@ -241,18 +241,19 @@ reset();
   await B.pushDiff(A, empty, rich);
   check('métodos de pago distintos', B.distinctPaymentMethods(rich).join() === 'Transferencia,efectivo');
   const seeded = await B.seedCatalogs(A, rich);
-  check('siembra: 6 unidades y 2 métodos', seeded.units === 6 && seeded.paymentMethods === 2 && rowsOf('units').length === 6 && rowsOf('payment_methods').length === 2);
+  check('siembra: 2 métodos de pago; las unidades viajan con el documento', seeded.paymentMethods === 2 && rowsOf('units').length === 7 && rowsOf('payment_methods').length === 2);
   await B.seedCatalogs(A, rich);
-  check('siembra idempotente', rowsOf('units').length === 6 && rowsOf('payment_methods').length === 2);
-  const kg = rowsOf('units').find((u) => u.code === 'kg'); const g = rowsOf('units').find((u) => u.code === 'g');
-  check('unidades: factores y dimensiones', kg.dimension === 'mass' && g.to_base_factor === 0.001 && rowsOf('units').find((u) => u.code === 'pza').dimension === 'piece' && rowsOf('units').find((u) => u.code === 'paquete').dimension === 'pack');
+  check('siembra idempotente', rowsOf('units').length === 7 && rowsOf('payment_methods').length === 2);
+  const kg = rowsOf('units').find((u) => u.code === 'kg'); const lb = rowsOf('units').find((u) => u.code === 'lb');
+  check('unidades: factores, dimensión y estado', kg.dimension === 'mass' && lb.to_base_factor === 0.4536 && lb.status === 'inactive' && lb.base_label === 'kg');
+  check('unidad sembrada con id "unit|kg" deriva al UUID de la siembra anterior', kg.id === derivedUuid(`${A}|unit|kg`));
   const loaded = await B.loadAll(A);
   const docSum = B.summarizeDocument(rich, A); const rowSum = B.summarizeRows(loaded.rows);
   check('resumen documento == resumen tablas', JSON.stringify(docSum) === JSON.stringify(rowSum), `${JSON.stringify(docSum.cents)} ${JSON.stringify(rowSum.cents)}`);
   check('sumas en centavos', docSum.cents.incomes === 1280050 && docSum.cents.expenses === 650000 + 84235 + 9999 && docSum.cents.groceryListItems === 1850 + 1925 && docSum.cents.prices === 1925 + 2400);
   await B.writeMeta(A, { storage_mode: 'tables' });
   await B.deleteAllRows(A);
-  check('deleteAllRows borra documento (hijos primero) y conserva catálogos y meta', COLLECTIONS.every((d) => rowsOf(d.table).length === 0) && rowsOf('user_settings').length === 0 && rowsOf('units').length === 6 && (await B.readMeta(A)).storage_mode === 'tables');
+  check('deleteAllRows borra documento (hijos primero, unidades incluidas) y conserva métodos de pago y meta', COLLECTIONS.every((d) => rowsOf(d.table).length === 0) && rowsOf('user_settings').length === 0 && rowsOf('payment_methods').length === 2 && (await B.readMeta(A)).storage_mode === 'tables');
   check('tras borrar, loadAll vacío', (await B.loadAll(A)).empty === true);
 }
 
