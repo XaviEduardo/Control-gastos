@@ -1,10 +1,8 @@
-// Formulario "Registrar/Editar precio" (V2-1: extraído de price-history.module.js — refactor
-// puro, ver docs/v2-roadmap.md V2-9). El selector de esta pantalla sigue siendo por Product
-// (no se rediseña la UX de Historial en esta fase, ver docs/v2-roadmap.md V2-1); cuando el
-// producto tiene exactamente una variante activa (el caso migrado/típico) el precio se estampa
-// también con `productVariantId` sin ambigüedad — con varias variantes se deja sin estampar en
-// vez de adivinar cuál.
-
+// Cada captura nueva conserva la presentación elegida. Los registros antiguos
+// sin presentación permanecen sin asignar hasta que el usuario elija una.
+import { formatVariantLabel } from '../grocery/variant-format.js';
+import { normalizePrice, formatNormalizedPrice } from '../../services/priceService.js';
+import { branchLabel } from '../price-comparison/comparison-format.js';
 import ProductRepository from '../grocery/product.repository.js';
 import ProductVariantRepository from '../grocery/product-variant.repository.js';
 import StoreRepository from '../stores/store.repository.js';
@@ -15,27 +13,21 @@ import { toISODate } from '../../core/dates.js';
 import { isRequired, isPositiveNumber, isValidDate, validate, escapeHtml } from '../../core/validators.js';
 import { unitOptionsHtml } from '../grocery/units.js';
 
-/** Resuelve la variante a estampar en un precio nuevo capturado por producto (no por
- * variante): solo si hay EXACTAMENTE una variante activa, para no adivinar entre varias. */
-function unambiguousVariantId(productId) {
-  const variants = ProductVariantRepository.forProduct(productId, { includeInactive: false });
-  return variants.length === 1 ? variants[0].id : null;
-}
-
 /** Abre el modal de registrar/editar precio. `defaultProductId` es el producto actualmente
  * seleccionado en la pantalla (usado solo para un registro nuevo; al editar se usa
  * `existing.productId`). `onSaved()` se invoca tras guardar con éxito. */
-export function openPriceForm({ existing, defaultProductId, onSaved } = {}) {
+export function openPriceForm({ existing, defaultProductId, defaultVariantId, defaultBranchId, onSaved } = {}) {
   const stores = StoreRepository.list({ includeInactive: false });
   // Si se edita un registro cuya tienda fue desactivada después, debe seguir apareciendo
   // como opción (si no, el <select> cae al primer valor y reasigna el precio a otra
   // tienda al guardar, o el formulario ni siquiera se puede abrir si no quedan activas).
-  if (existing?.storeId && !stores.some((s) => s.id === existing.storeId)) {
-    const currentStore = StoreRepository.getById(existing.storeId);
+  const branchId = existing?.branchId || existing?.storeId || defaultBranchId;
+  if (existing && branchId && !stores.some((s) => s.id === branchId)) {
+    const currentStore = StoreRepository.getById(branchId);
     if (currentStore) stores.push(currentStore);
   }
   if (!stores.length) {
-    showToast('Primero agrega una tienda desde Mandado > Tiendas.', { type: 'error' });
+    showToast('Registra una sucursal para guardar precios.', { action: { label: 'Tiendas', onClick: () => { location.hash = '#/mandado/tiendas'; } } });
     return;
   }
 
@@ -45,52 +37,82 @@ export function openPriceForm({ existing, defaultProductId, onSaved } = {}) {
   const contextProductId = existing?.productId || defaultProductId;
   const contextProductName = ProductRepository.getById(contextProductId)?.name || 'Producto eliminado';
 
+  const variants = ProductVariantRepository.forProduct(contextProductId)
+    .filter(v => v.status === 'active' || v.id === existing?.productVariantId);
+  const initialId = existing ? existing.productVariantId : (defaultVariantId || (variants.length === 1 ? variants[0].id : ''));
+  const selected = variants.find(v => v.id === initialId);
+  const initialUnit = existing?.unit || selected?.purchaseUnit || ProductRepository.getById(contextProductId)?.preferredUnit || 'pza';
   const formId = `price-form-${Date.now()}`;
   const form = document.createElement('form');
   form.id = formId;
-  form.className = 'form-grid';
+  form.className = 'form-grid price-entry';
   form.innerHTML = `
     <div class="flex items-center gap-sm">
       <span class="text-muted">Producto</span>
       <span class="card-title">${escapeHtml(contextProductName)}</span>
     </div>
     <div>
-      <label for="${formId}-store">Tienda</label>
-      <select id="${formId}-store" name="storeId">${stores.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('')}</select>
+      <label for="${formId}-store">Sucursal</label>
+      <select id="${formId}-store" name="storeId" required>${stores.map(s => `<option value="${escapeHtml(s.id)}">${escapeHtml(branchLabel(s))}</option>`).join('')}</select>
     </div>
+    ${variants.length ? `<div>
+      <label for="${formId}-variant">Presentación</label>
+      <select name="variant" id="${formId}-variant" ${existing && !existing.productVariantId ? '' : 'required'}>
+        <option value="">${existing && !existing.productVariantId ? 'Sin especificar' : 'Elige una presentación'}</option>
+        ${variants.map(v => `<option value="${escapeHtml(v.id)}">${escapeHtml(formatVariantLabel(v))}</option>`).join('')}
+      </select>
+    </div>` : ''}
     <div class="form-row">
       <div>
-        <label for="${formId}-quantity">Cantidad (presentación)</label>
-        <input type="number" inputmode="decimal" id="${formId}-quantity" name="quantity" min="0" step="0.01" required value="${existing?.quantity ?? 1}">
+        <label for="${formId}-quantity">Cantidad total</label>
+        <input type="number" inputmode="decimal" id="${formId}-quantity" name="quantity" min="0.001" step="0.001" required value="${escapeHtml(existing?.quantity ?? 1)}">
       </div>
       <div>
         <label for="${formId}-unit">Unidad</label>
-        <select id="${formId}-unit" name="unit">${unitOptionsHtml(existing?.unit || 'l')}</select>
+        <select id="${formId}-unit" name="unit">${unitOptionsHtml(initialUnit)}</select>
       </div>
     </div>
     <div class="form-row">
       <div>
-        <label for="${formId}-price">Precio</label>
-        <input type="number" inputmode="decimal" id="${formId}-price" name="price" min="0" step="0.01" required value="${existing?.price ?? ''}">
+        <label for="${formId}-price">Precio total</label>
+        <input type="number" inputmode="decimal" id="${formId}-price" name="price" min="0.01" step="0.01" required value="${escapeHtml(existing?.price ?? '')}">
       </div>
       <div>
         <label for="${formId}-date">Fecha</label>
-        <input type="date" id="${formId}-date" name="date" required value="${existing?.date || toISODate(new Date())}">
+        <input type="date" id="${formId}-date" name="date" required value="${escapeHtml(existing?.date || toISODate(new Date()))}">
       </div>
     </div>
-    <div>
-      <label for="${formId}-notes">Notas (opcional)</label>
+    <output class="price-preview" aria-live="polite"></output>
+    <details${existing?.notes ? ' open' : ''}>
+      <summary>Notas (opcional)</summary>
+      <label for="${formId}-notes">Detalles del precio</label>
       <input type="text" id="${formId}-notes" name="notes" value="${escapeHtml(existing?.notes || '')}">
-    </div>
-    <p class="form-error hidden"></p>
+    </details>
+    <p class="form-error hidden" role="alert"></p>
   `;
 
   const storeSelect = form.querySelector(`#${formId}-store`);
-  if (existing?.storeId) storeSelect.value = existing.storeId;
+  if (branchId && (existing || stores.some(s => s.id === branchId))) storeSelect.value = branchId;
+  const variantSelect = form.querySelector('[name="variant"]');
+  if (variantSelect) variantSelect.value = selected?.id || '';
   const unitSelect = form.querySelector(`#${formId}-unit`);
-  unitSelect.value = existing?.unit || unitSelect.value;
+  const preview = form.querySelector('output');
+  function refreshPreview() {
+    const price = form.querySelector('[name="price"]').value;
+    const quantity = form.querySelector('[name="quantity"]').value;
+    const norm = normalizePrice(price, quantity, unitSelect.value);
+    preview.textContent = norm && price > 0 ? 'Equivale a ' + formatNormalizedPrice(norm) : 'Escribe cuánto cuesta toda la cantidad indicada.';
+  }
+  variantSelect?.addEventListener('change', () => {
+    const variant = variants.find(v => v.id === variantSelect.value);
+    if (variant) unitSelect.innerHTML = unitOptionsHtml(variant.purchaseUnit);
+    refreshPreview();
+  });
+  form.addEventListener('input', refreshPreview);
+  refreshPreview();
 
   const footer = document.createElement('div');
+  footer.className = 'price-entry-actions';
   const cancelBtn = document.createElement('button');
   cancelBtn.type = 'button';
   cancelBtn.className = 'btn btn--ghost';
@@ -109,6 +131,7 @@ export function openPriceForm({ existing, defaultProductId, onSaved } = {}) {
     event.preventDefault();
     const data = new FormData(form);
     const storeId = data.get('storeId');
+    const productVariantId = variantSelect ? data.get('variant') || null : existing?.productVariantId || null;
     const quantity = data.get('quantity');
     const unit = data.get('unit');
     const price = data.get('price');
@@ -116,6 +139,7 @@ export function openPriceForm({ existing, defaultProductId, onSaved } = {}) {
     const notes = data.get('notes');
 
     const { valid, errors } = validate([
+      { valid: !variants.length || Boolean(productVariantId) || Boolean(existing && !existing.productVariantId), message: 'Selecciona una presentación.' },
       { valid: isRequired(storeId), message: 'Selecciona una tienda.' },
       { valid: isPositiveNumber(quantity), message: 'La cantidad debe ser mayor a 0.' },
       { valid: isPositiveNumber(price), message: 'El precio debe ser mayor a 0.' },
@@ -131,6 +155,7 @@ export function openPriceForm({ existing, defaultProductId, onSaved } = {}) {
 
     if (existing) {
       PriceRepository.update(existing.id, {
+        productVariantId,
         storeId,
         quantity: Number(quantity),
         unit,
@@ -141,7 +166,7 @@ export function openPriceForm({ existing, defaultProductId, onSaved } = {}) {
     } else {
       PriceRepository.create({
         productId: contextProductId,
-        productVariantId: unambiguousVariantId(contextProductId),
+        productVariantId,
         storeId,
         quantity,
         unit,
@@ -154,6 +179,6 @@ export function openPriceForm({ existing, defaultProductId, onSaved } = {}) {
 
     modal.close();
     showToast(existing ? 'Precio actualizado' : 'Precio registrado');
-    if (onSaved) onSaved();
+    onSaved?.({ productVariantId, storeId, date });
   });
 }

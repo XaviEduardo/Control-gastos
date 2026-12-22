@@ -4,9 +4,8 @@
 // esa tienda (ver docs/decisions.md).
 
 import State from '../core/state.js';
-import { parseFlexibleDate } from '../core/dates.js';
 import { itemsForList } from './groceryService.js';
-import { normalizePrice, getUnitDimension, getBaseQuantity } from './priceService.js';
+import { matchesPresentation, comparablePrice, newestPrices, getUnitDimension, getBaseQuantity } from './priceService.js';
 import StoreChainRepository from '../modules/stores/store-chain.repository.js';
 import { roundMoney } from '../core/currency.js';
 
@@ -19,16 +18,20 @@ function activeStores() {
   return State.getCollection('storeBranches').filter((s) => s.status === 'active');
 }
 
-/** Precio más reciente registrado para un producto en una tienda (branch), o null si no
- * existe. Compara contra `branchId` (siempre poblado, ver price.repository.js) en vez de
- * `storeId` — mismo valor para cualquier precio migrado o capturado hoy, pero el campo
- * correcto hacia adelante. */
-function latestPriceEntry(productId, storeId) {
-  const entries = State.getCollection('prices').filter((p) => p.productId === productId && p.branchId === storeId);
-  if (!entries.length) return null;
-  return entries.reduce((latest, entry) => (
-    !latest || parseFlexibleDate(entry.date) > parseFlexibleDate(latest.date) ? entry : latest
-  ), null);
+// Una captura en piezas no debe desplazar el último precio por kilogramo.
+function priceIndex(productId) {
+  const byProduct = new Map();
+  const prices = State.getCollection('prices');
+  for (const row of newestPrices(productId ? prices.filter(p => p.productId === productId) : prices)) {
+    const normalized = comparablePrice(row);
+    if (!normalized) continue;
+    if (!byProduct.has(row.productId)) byProduct.set(row.productId, new Map());
+    const branches = byProduct.get(row.productId);
+    const id = row.branchId || row.storeId;
+    if (!branches.has(id)) branches.set(id, []);
+    branches.get(id).push({ priceEntry: row, normalized });
+  }
+  return byProduct;
 }
 
 // V2-7 (Comparador V2, ver docs/v2-roadmap.md): agregación por StoreChain a partir de los
@@ -63,16 +66,17 @@ function aggregateByChain(sortedEntries) {
 /** NIVEL 1 — Compara el precio más reciente de un producto entre todas las tiendas activas
  * que tengan un precio registrado. Agrupa por dimensión de unidad: nunca mezcla, por
  * ejemplo, un precio por litro con uno por pieza. */
-export function compareProductAcrossStores(productId) {
-  const entries = activeStores()
-    .map((store) => {
-      const priceEntry = latestPriceEntry(productId, store.id);
-      if (!priceEntry) return null;
-      const normalized = normalizePrice(priceEntry.price, priceEntry.quantity, priceEntry.unit);
-      if (!normalized) return null;
-      return { store, priceEntry, normalized };
-    })
-    .filter(Boolean);
+export function compareProductAcrossStores(productId, variantId = null) {
+  const branches = priceIndex(productId).get(productId);
+  const entries = [];
+  for (const store of activeStores()) {
+    const seen = new Set();
+    for (const entry of branches?.get(store.id) || []) {
+      if (seen.has(entry.normalized.dimension) || !matchesPresentation(entry.priceEntry, variantId)) continue;
+      entries.push({ store, ...entry });
+      seen.add(entry.normalized.dimension);
+    }
+  }
 
   const groups = new Map();
   entries.forEach((entry) => {
@@ -107,12 +111,12 @@ export function compareProductAcrossStores(productId) {
  * V2-2), usando el precio más reciente registrado ahí. null si no hay precio, o si la
  * presentación registrada no es de la misma dimensión que la unidad que necesita el item (no
  * se puede inferir). */
-function costForItemAtStore(item, storeId) {
-  const priceEntry = latestPriceEntry(item.productId, storeId);
-  if (!priceEntry) return null;
-  const normalized = normalizePrice(priceEntry.price, priceEntry.quantity, priceEntry.unit);
-  if (!normalized) return null;
-  if (getUnitDimension(item.unit) !== normalized.dimension) return null;
+function costForItemAtStore(item, storeId, index) {
+  const dimension = getUnitDimension(item.unit);
+  const match = index.get(item.productId)?.get(storeId)?.find(entry =>
+    entry.normalized.dimension === dimension && matchesPresentation(entry.priceEntry, item.productVariantId));
+  if (!match) return null;
+  const { priceEntry, normalized } = match;
   const baseQuantityNeeded = getBaseQuantity(item.quantity, item.unit);
   if (baseQuantityNeeded === null) return null;
   // `cost` es dinero mostrado (se redondea a centavos); pricePerBaseUnit queda sin redondear.
@@ -125,12 +129,13 @@ function costForItemAtStore(item, storeId) {
 export function compareListAcrossStores(listId) {
   const items = itemsForList(listId);
   const stores = activeStores();
+  const index = priceIndex();
 
   const perItem = items.map((item) => ({
     item,
     options: stores
       .map((store) => {
-        const result = costForItemAtStore(item, store.id);
+        const result = costForItemAtStore(item, store.id, index);
         return result ? { store, ...result } : null;
       })
       .filter(Boolean),
@@ -166,6 +171,14 @@ export function compareListAcrossStores(listId) {
   });
   const optimizedTotal = roundMoney(optimized.reduce((sum, entry) => sum + entry.cost, 0));
 
+  const basket = new Map();
+  for (const { store, cost } of optimized) {
+    if (!basket.has(store.id)) basket.set(store.id, { store, count: 0, total: 0 });
+    const subtotal = basket.get(store.id);
+    subtotal.count += 1;
+    subtotal.total = roundMoney(subtotal.total + cost);
+  }
+
   const potentialSavings = bestSingleStoreFullCoverage
     ? roundMoney(bestSingleStoreFullCoverage.total - optimizedTotal)
     : null;
@@ -179,6 +192,7 @@ export function compareListAcrossStores(listId) {
     bestSingleStoreFullCoverage,
     optimized,
     optimizedTotal,
+    optimizedByStore: [...basket.values()],
     potentialSavings,
   };
 }

@@ -1,38 +1,47 @@
-// Comparador inteligente: Nivel 1 (producto individual) y Nivel 2 (mandado completo).
-// Solo lee productos/tiendas/precios/listas existentes; la única escritura posible es
-// explícita ("Usar esta tienda" ajusta selectedStoreId/estimatedPrice de un item, nunca
-// actualPrice — ver docs/decisions.md). Rediseño "Minimal Finance" (ver docs/ui-ux-audit.md):
-// misma lógica de siempre (compareProductAcrossStores/compareListAcrossStores), composición
-// visual nueva — el ganador debe identificarse de inmediato, sin comparar columnas a mano.
-// V2-9: Nivel 1 y Nivel 2 viven en comparison-level-one.js/comparison-level-two.js.
-
+import { iconMarkup } from '../../components/icons.js';
+import ProductVariantRepository from '../grocery/product-variant.repository.js';
 import { renderLevelOne } from './comparison-level-one.js';
 import { renderLevelTwo } from './comparison-level-two.js';
 
 export function renderComparisonModule(container) {
+  const query = location.hash.split('?')[1];
+  const params = query ? new URLSearchParams(query) : null;
+  const variant = ProductVariantRepository.getById(params?.get('variant'));
+  const state = {
+    productId: variant?.productId || params?.get('product'),
+    variantId: variant?.status === 'active' ? variant.id : null,
+    listId: params?.get('list'),
+  };
+  let mode = params?.has('list') ? 'list' : 'product';
   const root = document.createElement('div');
-  root.className = 'module-view';
+  root.className = 'module-view cmp';
+  root.innerHTML = `
+    <div class="filter-switch cmp-mode" role="group" aria-label="Qué comparar">
+      <button type="button" class="filter-switch__button" data-mode="product">${iconMarkup('box', { size: 17 })} Por producto</button>
+      <button type="button" class="filter-switch__button" data-mode="list">${iconMarkup('cart', { size: 17 })} Por lista</button>
+    </div>
+    <div class="cmp-content"></div>`;
   container.appendChild(root);
 
-  const levelOneState = { selectedProductId: null };
-  const levelTwoState = { selectedListId: null };
-
-  function render() {
-    root.innerHTML = '';
-    root.appendChild(renderHeader());
-    root.appendChild(renderLevelOne(levelOneState, render));
-    root.appendChild(renderLevelTwo(levelTwoState, render));
+  function render(focusSelector) {
+    for (const button of root.querySelectorAll('[data-mode]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
+    }
+    const content = root.querySelector('.cmp-content');
+    content.replaceChildren(mode === 'list' ? renderLevelTwo(state, render) : renderLevelOne(state, render));
+    if (focusSelector) content.querySelector(focusSelector)?.focus({ preventScroll: true });
+    // Volver desde Historial recupera los filtros sin crear una entrada por cada selección.
+    const key = mode === 'list' ? 'list' : state.variantId ? 'variant' : 'product';
+    const value = mode === 'list' ? state.listId : state.variantId || state.productId;
+    if (value) window.history?.replaceState(window.history.state, '', `#/mandado/comparar?${key}=${encodeURIComponent(value)}`);
   }
 
-  function renderHeader() {
-    const wrap = document.createElement('div');
-    wrap.className = 'dashboard-header mb-md';
-    wrap.innerHTML = `
-      <div class="dashboard-header__eyebrow">Mandado</div>
-      <h2 class="dashboard-header__title">Comparador</h2>
-    `;
-    return wrap;
+  for (const button of root.querySelectorAll('[data-mode]')) {
+    button.addEventListener('click', () => {
+      if (mode === button.dataset.mode) return;
+      mode = button.dataset.mode;
+      render();
+    });
   }
-
   render();
 }

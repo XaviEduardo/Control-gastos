@@ -199,7 +199,7 @@ export function renderGroceryProductsModule(container) {
     const menu = createActionMenu(`Más acciones para ${product.name}`, [
       { label: 'Editar', onClick: () => openProductForm(product) },
       { label: 'Agregar presentación', onClick: () => openVariantForm(product) },
-      { label: 'Ver historial de precios', onClick: () => navigateTo('/mandado/historial') },
+      { label: 'Ver historial de precios', onClick: () => navigateTo('/mandado/historial?product=' + encodeURIComponent(product.id)) },
       {
         label: inactive ? 'Activar' : 'Desactivar',
         onClick: () => {
@@ -228,6 +228,7 @@ export function renderGroceryProductsModule(container) {
     price.innerHTML = priceMarkup(variant);
     const menu = createActionMenu(`Más acciones para ${formatVariantLabel(variant)}`, [
       { label: 'Editar', onClick: () => openVariantForm(product, variant) },
+      { label: 'Ver historial de precios', onClick: () => navigateTo('/mandado/historial?variant=' + encodeURIComponent(variant.id)) },
       {
         label: variant.status === 'active' ? 'Desactivar' : 'Activar',
         onClick: () => {

@@ -1,161 +1,127 @@
-// Comparador Nivel 1 (producto individual entre tiendas/sucursales/cadenas) — extraído de
-// comparison.module.js en V2-9 (refactor focalizado, sin cambiar comportamiento). Solo lee
-// productos/precios existentes; ninguna escritura ocurre en este nivel.
-
+// Precio por unidad como referencia principal. Cada grupo contiene solo unidades compatibles.
 import ProductRepository from '../grocery/product.repository.js';
+import PriceRepository from '../prices/price.repository.js';
+import StoreBranchRepository from '../stores/store-branch.repository.js';
 import { compareProductAcrossStores } from '../../services/comparisonService.js';
-import { priceFreshness } from '../../services/priceService.js';
-import { getUnitLabel } from '../../services/unitService.js';
-import { navigateTo } from '../../core/router.js';
+import { newestPrices, comparablePrice } from '../../services/priceService.js';
+import ProductVariantRepository from '../grocery/product-variant.repository.js';
+import { formatVariantSuffix } from '../grocery/variant-format.js';
 import { renderEmptyState } from '../../components/empty-state.js';
 import { iconMarkup } from '../../components/icons.js';
 import { formatMoney } from '../../core/currency.js';
-import { formatDateShort } from '../../core/dates.js';
 import { escapeHtml } from '../../core/validators.js';
+import { branchLabel, historyPath, priceAge, quantityLabel, renderProductPicker } from './comparison-format.js';
 
-const DIMENSION_LABELS = { mass: 'peso', volume: 'volumen', piece: 'pieza', pack: 'paquete' };
-
-// `state` es un objeto mutable ({ selectedProductId }) que el módulo principal conserva
-// entre renders (mismo patrón que `view` en grocery-list.module.js) para que el <select> de
-// producto recuerde la selección.
 export function renderLevelOne(state, onChange) {
-  const card = document.createElement('div');
-  card.className = 'card mb-md';
-
-  const title = document.createElement('div');
-  title.className = 'card-title mb-md';
-  title.textContent = 'Comparar un producto entre tiendas';
-  card.appendChild(title);
-
   const products = ProductRepository.list({ includeInactive: false });
-  if (!products.length) {
-    card.appendChild(renderEmptyState({
-      iconMarkup: 'scale',
-      title: 'Sin productos en tu catálogo',
-      message: 'Agrega productos desde Mandado > Productos.',
+  if (!products.length) return renderEmptyState({
+    iconMarkup: 'box', title: 'Aún no tienes productos activos',
+    message: 'Agrega un producto al catálogo para comparar sus precios.',
+    action: { label: 'Abrir catálogo', href: '#/mandado/productos' },
+  });
+  const branches = StoreBranchRepository.list({ includeInactive: false });
+  const ids = new Set(products.map(p => p.id));
+  if (!ids.has(state.productId)) {
+    const active = new Set(branches.map(branch => branch.id));
+    const latest = newestPrices(PriceRepository.all()).find(row =>
+      ids.has(row.productId) && active.has(row.branchId || row.storeId) && comparablePrice(row));
+    state.productId = latest?.productId || products[0].id;
+    state.variantId = null;
+  }
+  const view = document.createElement('div');
+  view.className = 'cmp-view';
+  const controls = document.createElement('div');
+  controls.className = 'card cmp-controls';
+  controls.appendChild(renderProductPicker({
+    ...state,
+    onSelect(selection, focusSelector) {
+      Object.assign(state, selection);
+      onChange(focusSelector);
+    },
+  }));
+  view.appendChild(controls);
+
+  if (!branches.length) {
+    view.appendChild(renderEmptyState({
+      iconMarkup: 'store', title: 'Sin sucursales activas',
+      message: 'Agrega o activa una sucursal para registrar precios.',
+      action: { label: 'Ver tiendas', href: '#/mandado/tiendas' },
     }));
-    return card;
+    return view;
   }
 
-  if (!state.selectedProductId || !products.some((p) => p.id === state.selectedProductId)) {
-    state.selectedProductId = products[0].id;
-  }
+  const { productId, variantId } = state;
+  const history = historyPath(productId, variantId);
+  const add = historyPath(productId, variantId, true);
+  const groups = compareProductAcrossStores(productId, variantId);
+  const actions = document.createElement('div');
+  actions.className = 'cmp-actions';
+  actions.innerHTML = `
+    <a class="btn btn--ghost" href="${escapeHtml(history)}">${iconMarkup('history', { size: 17 })} Historial</a>
+    ${groups.length ? `<a class="btn btn--primary" href="${escapeHtml(add)}">${iconMarkup('plus', { size: 17 })} Registrar precio</a>` : ''}`;
+  controls.appendChild(actions);
 
-  const selectWrap = document.createElement('div');
-  selectWrap.className = 'flex items-center gap-sm mb-md';
-  selectWrap.innerHTML = '<label for="compareProductSelect" style="margin:0;">Producto</label><select id="compareProductSelect"></select>';
-  const select = selectWrap.querySelector('select');
-  select.innerHTML = products.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join('');
-  select.value = state.selectedProductId;
-  select.addEventListener('change', () => { state.selectedProductId = select.value; onChange(); });
-  card.appendChild(selectWrap);
-
-  const groups = compareProductAcrossStores(state.selectedProductId);
   if (!groups.length) {
-    card.appendChild(renderEmptyState({
-      iconMarkup: 'tag',
-      title: 'Sin precios registrados para este producto',
-      message: 'Registra precios para comenzar a comparar tiendas.',
-      actionLabel: '+ Registrar precio',
-      onAction: () => navigateTo('/mandado/historial'),
+    view.appendChild(renderEmptyState({
+      iconMarkup: 'tag', title: 'Sin precios para comparar',
+      message: 'Registra un precio en una sucursal activa o elige otra presentación.',
+      action: { label: 'Registrar precio', href: add },
     }));
-    return card;
+    return view;
   }
-
-  groups.forEach((group) => card.appendChild(renderProductGroup(group)));
-  return card;
+  const note = document.createElement('p');
+  note.className = 'cmp-note';
+  note.textContent = groups.length > 1
+    ? 'Último precio por sucursal. Las unidades incompatibles se comparan por separado.'
+    : 'Último precio por sucursal, de menor a mayor por unidad.';
+  view.appendChild(note);
+  for (const group of groups) view.appendChild(renderProductGroup(group, branches.length));
+  return view;
 }
 
-function renderProductGroup(group) {
-  const wrap = document.createElement('div');
-  wrap.className = 'mb-md';
-  const hasComparison = group.entries.length > 1;
-  const best = group.entries.find((e) => e.isBest);
-
-  const heading = document.createElement('div');
-  heading.className = 'text-muted mb-md';
-  heading.textContent = hasComparison
-    ? `Comparación por ${DIMENSION_LABELS[group.dimension] || group.dimension} (normalizado por ${group.baseUnit})`
-    : `Presentación por ${DIMENSION_LABELS[group.dimension] || group.dimension} — solo hay un precio registrado, agrega más para comparar`;
-  wrap.appendChild(heading);
-
-  if (hasComparison) {
-    wrap.appendChild(renderWinnerBanner(best, group.baseUnit));
-    const chainRanking = renderChainRanking(group);
-    if (chainRanking) wrap.appendChild(chainRanking);
-  }
-
-  const list = document.createElement('ul');
-  list.className = 'comparison-product-list';
-
-  group.entries.forEach((entry) => {
-    const highlightAsBest = hasComparison && entry.isBest;
-    const li = document.createElement('li');
-    li.className = `comparison-product-item${highlightAsBest ? ' comparison-product-item--best' : ''}`;
-
-    // V2-7: frescura en vez de la fecha cruda — comunica antigüedad sin ocultar el precio;
-    // la fecha exacta sigue disponible en el `title` (tooltip) para quien la necesite.
-    const freshness = priceFreshness(entry.priceEntry.date);
-    const left = document.createElement('span');
-    left.innerHTML = `${escapeHtml(entry.store.name)} <span class="text-muted">(${entry.priceEntry.quantity} ${escapeHtml(getUnitLabel(entry.priceEntry.unit))} · <span title="${escapeHtml(formatDateShort(entry.priceEntry.date))}">${escapeHtml(freshness.label)}</span>)</span>`;
-
-    const right = document.createElement('span');
-    const diffText = !hasComparison || entry.isBest
-      ? ''
-      : ` <span class="text-muted">(+${formatMoney(entry.differenceVsBest)}/${group.baseUnit} vs. mejor opción)</span>`;
-    right.innerHTML = `${formatMoney(entry.priceEntry.price)} <span class="text-muted">→ ${formatMoney(entry.normalized.pricePerBaseUnit)}/${group.baseUnit}</span>${diffText}`;
-
-    li.append(left, right);
-    list.appendChild(li);
-  });
-
-  wrap.appendChild(list);
-  return wrap;
-}
-
-// Callout que identifica al ganador de inmediato (ver PASS 4: "el usuario no debería tener
-// que comparar manualmente"). Mismo dato que ya resalta comparison-product-item--best.
-function renderWinnerBanner(best, baseUnit) {
-  const banner = document.createElement('div');
-  banner.className = 'compare-winner';
-  banner.innerHTML = `
-    <div>
-      <span class="badge badge--success">${iconMarkup('check', { size: 13 })} Mejor precio</span>
-      <div class="compare-winner__store">${escapeHtml(best.store.name)}</div>
+function renderProductGroup({ entries, chains, baseUnit }, branchCount) {
+  const section = document.createElement('section');
+  section.className = 'card cmp-section';
+  const unit = escapeHtml(baseUnit);
+  const multiple = entries.length > 1;
+  const tied = multiple && entries[1].differenceVsBest === 0;
+  section.innerHTML = `
+    <div class="cmp-heading">
+      <h2 class="section-title">Precio por ${unit}</h2>
+      <span class="cmp-note">${entries.length} de ${branchCount} ${branchCount === 1 ? 'sucursal' : 'sucursales'}</span>
     </div>
-    <div class="compare-winner__price">
-      <div class="compare-winner__price-value">${formatMoney(best.priceEntry.price)}</div>
-      <div class="compare-winner__price-note">${formatMoney(best.normalized.pricePerBaseUnit)}/${escapeHtml(baseUnit)} · ${best.priceEntry.quantity} ${escapeHtml(getUnitLabel(best.priceEntry.unit))} · ${escapeHtml(priceFreshness(best.priceEntry.date).label)}</div>
-    </div>
-  `;
-  return banner;
-}
-
-// V2-7 (Comparador V2): "mejor cadena" ≠ "mejor sucursal" — se muestra solo cuando hay ≥2
-// cadenas con precio (con 1 sola, coincide siempre con el ganador de arriba y no aporta
-// nada nuevo). Cada fila es la mejor sucursal DE esa cadena, no un promedio inventado (ver
-// comparisonService.js#aggregateByChain).
-function renderChainRanking(group) {
-  if (group.chains.length < 2) return null;
-
-  const wrap = document.createElement('div');
-  wrap.className = 'mb-md';
-  const heading = document.createElement('div');
-  heading.className = 'text-muted mb-md';
-  heading.textContent = 'Por cadena (mejor sucursal de cada una)';
-  wrap.appendChild(heading);
-
-  const list = document.createElement('ul');
-  list.className = 'comparison-product-list';
-  group.chains.forEach((c) => {
-    const li = document.createElement('li');
-    li.className = `comparison-product-item${c.isBestChain ? ' comparison-product-item--best' : ''}`;
-    li.innerHTML = `
-      <span>${escapeHtml(c.chainName)}${c.isBestChain ? ' <span class="badge badge--success">Mejor cadena</span>' : ''} <span class="text-muted">(${c.branchCount} sucursal${c.branchCount === 1 ? '' : 'es'} con precio)</span></span>
-      <span style="font-weight:700">${formatMoney(c.bestEntry.normalized.pricePerBaseUnit)}/${escapeHtml(group.baseUnit)}</span>
-    `;
-    list.appendChild(li);
-  });
-  wrap.appendChild(list);
-  return wrap;
+    <ol class="cmp-ranking">${entries.map(({ store, priceEntry, normalized, differenceVsBest }) => {
+      const best = multiple && differenceVsBest === 0;
+      const variant = ProductVariantRepository.getById(priceEntry.productVariantId);
+      const detail = formatVariantSuffix(variant);
+      return `<li class="cmp-row${best ? ' cmp-row--best' : ''}">
+        <div class="cmp-place">
+          ${best ? `<span class="cmp-best">${iconMarkup('check', { size: 15 })}${tied ? 'Empate en el mejor precio' : 'Mejor precio'}</span>` : ''}
+          <strong>${escapeHtml(branchLabel(store))}</strong>
+          ${detail ? `<span class="cmp-note">${escapeHtml(detail)}</span>` : ''}
+        </div>
+        <div class="cmp-pack">
+          <span class="cmp-note">${formatMoney(priceEntry.price)} por ${escapeHtml(quantityLabel(priceEntry))}</span>
+          ${priceAge(priceEntry.date)}
+        </div>
+        <div class="cmp-amount">
+          <strong>${formatMoney(normalized.pricePerBaseUnit)}<small>/${unit}</small></strong>
+          ${multiple && !best ? `<span class="cmp-note">+${formatMoney(differenceVsBest)}/${unit}</span>` : ''}
+        </div>
+      </li>`;
+    }).join('')}</ol>
+    ${multiple ? '' : `<p class="cmp-note">${branchCount > 1
+      ? 'Registra un precio en otra sucursal para comparar.'
+      : 'Para comparar necesitas otra sucursal activa con precio. <a class="cmp-link" href="#/mandado/tiendas">Ver tiendas</a>'}</p>`}
+    ${chains.length > 1 ? `
+      <details class="cmp-chains">
+        <summary>Mejor sucursal de cada cadena (${chains.length})</summary>
+        <ol>${chains.map(({ chainName, bestEntry, branchCount: count }) => `
+          <li class="cmp-row">
+            <div><strong>${escapeHtml(chainName)}</strong>
+              <span class="cmp-note">${escapeHtml(bestEntry.store.name)} · ${count} con precio</span></div>
+            <strong class="cmp-amount">${formatMoney(bestEntry.normalized.pricePerBaseUnit)}/${unit}</strong>
+          </li>`).join('')}</ol>
+      </details>` : ''}`;
+  return section;
 }

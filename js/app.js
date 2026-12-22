@@ -2,7 +2,6 @@ import StorageService from './core/storage.js';
 import State from './core/state.js';
 import { emit, on } from './core/events.js';
 import { registerRoute, initRouter, rerenderCurrentRoute } from './core/router.js';
-import { formatDateShort } from './core/dates.js';
 import { renderEmptyState } from './components/empty-state.js';
 import { iconMarkup } from './components/icons.js';
 import { buildSeed } from './data/seed.js';
@@ -279,10 +278,10 @@ function updatePageHeader(path) {
 function updateLastSavedLabel() {
   const label = document.getElementById('lastSavedLabel');
   if (!label) return;
-  const lastUpdated = StorageService.getLastUpdated();
   const sync = StorageService.getSyncStatus();
   const actionable = sync.state === 'conflict';
-  const { text, tone } = describeSync(sync, { lastUpdatedText: lastUpdated ? formatDateShort(lastUpdated) : '' });
+  const { text, tone } = describeSync(sync);
+  label.hidden = !text;
   label.textContent = text;
   label.dataset.syncTone = tone;
   label.title = tone === 'ok' ? '' : 'Hay cambios que todavía no están en la nube. No borres los datos del navegador hasta que se sincronicen.';

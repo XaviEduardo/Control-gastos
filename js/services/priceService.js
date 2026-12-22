@@ -4,6 +4,7 @@
 
 import { formatMoney } from '../core/currency.js';
 import { parseFlexibleDate } from '../core/dates.js';
+import VariantRepository from '../modules/grocery/product-variant.repository.js';
 import { getUnit } from './unitService.js';
 
 // Cada unidad (colección editable `units`, ver unitService) pertenece a una "dimensión": solo
@@ -62,4 +63,59 @@ export function priceFreshness(dateStr) {
   if (days <= 7) return { days, tone: 'recent', label: `Hace ${days} día${days === 1 ? '' : 's'}` };
   if (days <= 30) return { days, tone: 'aging', label: `Hace ${days} días` };
   return { days, tone: 'old', label: 'Precio antiguo' };
+}
+
+// La fecha de compra manda. En un mismo día gana la última captura y, en registros
+// heredados sin hora, el último elemento de la colección.
+export function newestPrices(rows) {
+  return [...rows].reverse().sort((a, b) =>
+    String(b.date).localeCompare(String(a.date)) ||
+    String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+}
+
+export function comparablePrice(row) {
+  const value = normalizePrice(row.price, row.quantity, row.unit);
+  return value && Number.isFinite(value.pricePerBaseUnit) && value.pricePerBaseUnit > 0 ? value : null;
+}
+
+// Recibe el historial ordenado del más reciente al más antiguo. La gráfica y las
+// estadísticas comparten observaciones y unidad. Nunca se suma una pieza con un kilo.
+export function priceSeries(rows) {
+  const groups = new Map();
+  for (const row of rows) {
+    const value = comparablePrice(row);
+    if (!value) continue;
+    if (!groups.has(value.dimension)) groups.set(value.dimension, {
+      dimension: value.dimension, unit: value.baseUnit, points: [], latest: new Map(),
+    });
+    const group = groups.get(value.dimension);
+    const branch = row.branchId || row.storeId;
+    const point = { row, branch, amount: value.pricePerBaseUnit };
+    group.points.push(point);
+    if (!group.latest.has(branch)) group.latest.set(branch, point);
+  }
+  return Array.from(groups.values(), group => {
+    const current = group.points[0];
+    let min = current.amount;
+    let max = min;
+    let total = 0;
+    for (const { amount } of group.points) {
+      min = Math.min(amount, min);
+      max = Math.max(amount, max);
+      total += amount;
+    }
+    const previous = group.points.find(p => p !== current && p.branch === current.branch &&
+      p.row.productVariantId === current.row.productVariantId);
+    const change = previous ? current.amount / previous.amount - 1 : null;
+    return { ...group, current, min, max, average: total / group.points.length, change };
+  });
+}
+
+// Un precio antiguo sin presentación solo puede atribuirse si el producto tiene
+// una única variante, incluidas las inactivas.
+export function matchesPresentation(row, variantId) {
+  if (!variantId || row.productVariantId === variantId) return true;
+  if (row.productVariantId) return false;
+  const variants = VariantRepository.forProduct(row.productId);
+  return variants.length === 1 && variants[0].id === variantId;
 }

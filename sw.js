@@ -3,7 +3,7 @@
 // se dejan pasar intactas sin pasar por 'respondWith' en absoluto — esta app sincroniza datos
 // reales en vivo con Supabase, así que esas peticiones NUNCA deben servirse desde caché.
 
-const CACHE_NAME = 'control-gastos-shell-v32';
+const CACHE_NAME = 'control-gastos-shell-v33';
 
 const APP_SHELL = [
   './',
@@ -30,6 +30,8 @@ const APP_SHELL = [
   './css/calendar.css',
   './css/reports.css',
   './css/periods.css',
+  './css/prices.css',
+  './css/comparison.css',
   './css/auth.css',
   './css/loading.css',
   './js/app.js',
@@ -116,6 +118,7 @@ const APP_SHELL = [
   './js/modules/price-comparison/comparison-level-one.js',
   './js/modules/price-comparison/comparison-level-two.js',
   './js/modules/price-comparison/comparison.module.js',
+  './js/modules/price-comparison/comparison-format.js',
   './js/modules/prices/price-form.js',
   './js/modules/prices/price-history.module.js',
   './js/modules/prices/price.repository.js',

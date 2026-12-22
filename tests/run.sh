@@ -39,6 +39,8 @@ migration-v8|.|migration-v8.mjs|-
 settings-units-products|.|settings-units-products.mjs|-
 import-document|.|import-document.mjs|-
 grocery-catalog|.|grocery-catalog.mjs|-
+comparison-ui|.|comparison-ui.mjs|-
+price-history|.|price-history.mjs|-
 grocery-builder-shopping|.|grocery-builder-shopping.mjs|-
 grocery-builder-shopping-ui|.|grocery-builder-shopping-ui.mjs|-
 ui-components|.|ui-components.mjs|-

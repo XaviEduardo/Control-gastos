@@ -334,6 +334,7 @@ export function renderGroceryListModule(container, { directory = false } = {}) {
   function renderListMenu(list) {
     const open = list.status === 'open';
     const items = [
+      { label: 'Comparar precios', onClick: () => navigateTo('/mandado/comparar?list=' + encodeURIComponent(list.id)) },
       { label: 'Editar / renombrar', onClick: () => openListForm(list) },
       {
         label: 'Duplicar lista',
