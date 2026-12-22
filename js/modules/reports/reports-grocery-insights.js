@@ -156,7 +156,7 @@ export function renderPriceEvolutionSection(parent, state, charts, onChange) {
     };
   });
 
-  renderSeries(wrap, charts, { labels: dateLabels.map(formatDateShort), datasets, unit: baseUnit });
+  renderSeries(wrap, charts, { labels: dateLabels.map(formatDateShort), datasets, unit: baseUnit, title: 'Evolución de precios' });
 }
 
 // ---------- Tiendas más económicas (cuando existan datos suficientes) ----------

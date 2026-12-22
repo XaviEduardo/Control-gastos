@@ -25,7 +25,8 @@ import { renderReportsModule } from './modules/reports/reports.module.js';
 import { renderSettingsModule } from './modules/settings/settings.module.js';
 import { setCurrency } from './core/currency.js';
 import { waitForSession } from './core/auth-gate.js';
-import { onAuthStateChange } from './core/auth.js';
+import { onAuthStateChange, getSession } from './core/auth.js';
+import { requestSignOut } from './components/sign-out-action.js';
 import { openSyncConflictDialog, showSyncNotice } from './components/sync-conflict-dialog.js';
 import { describeSync } from './core/sync-summary.js';
 import { showToast } from './components/toast.js';
@@ -167,6 +168,45 @@ function buildSidebarNav() {
   });
 }
 
+// Pie de la barra lateral (también es el menú "Más" en móvil): "Cerrar sesión" siempre a mano.
+// Solo muestra la inicial de la cuenta (nunca el correo completo) y deshabilita el botón mientras
+// el flujo de confirmación está en curso para evitar dobles diálogos.
+function buildSidebarFooter() {
+  const footer = document.querySelector('.sidebar__footer');
+  if (!footer) return;
+  footer.innerHTML = '';
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'sidebar__signout';
+  button.dataset.signOut = '';
+  const avatar = document.createElement('span');
+  avatar.className = 'sidebar__avatar';
+  avatar.setAttribute('aria-hidden', 'true');
+  avatar.innerHTML = iconMarkup('log-out', { size: 18 });
+  const label = document.createElement('span');
+  label.className = 'sidebar__signout-label';
+  label.textContent = 'Cerrar sesión';
+  const hint = document.createElement('span');
+  hint.className = 'sidebar__signout-hint';
+  hint.textContent = 'Salir de esta cuenta';
+  const text = document.createElement('span');
+  text.className = 'sidebar__signout-text';
+  text.append(label, hint);
+  button.append(avatar, text);
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    try { await requestSignOut(); } finally { button.disabled = false; }
+  });
+  footer.appendChild(button);
+
+  getSession().then((session) => {
+    const initial = (session?.user?.email || '').trim().charAt(0).toUpperCase();
+    if (!initial) return;
+    avatar.textContent = initial;
+    button.setAttribute('aria-label', 'Cerrar sesión de tu cuenta');
+  }).catch(() => {});
+}
+
 function buildMobileNav() {
   const nav = document.getElementById('mobileNav');
   if (!nav) return;
@@ -186,7 +226,7 @@ function buildMobileNav() {
       control.type = 'button';
       control.dataset.quickAdd = '';
       control.disabled = true;
-      control.setAttribute('aria-label', 'Agregar gasto');
+      control.setAttribute('aria-label', 'Agregar movimiento');
       control.classList.add('mobile-nav__add');
     } else {
       control.href = `#${item.path}`;
@@ -386,6 +426,7 @@ async function bootstrap() {
     content.focus();
   });
   buildSidebarNav();
+  buildSidebarFooter();
   buildMobileNav();
   content.replaceChildren(renderSkeletonPage());
 

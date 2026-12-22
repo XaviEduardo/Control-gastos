@@ -70,6 +70,16 @@
     left: 0;
     top: 0;
     width: min(280px, 80vw);
+    /* Bug de scroll del drawer: el min-height:100vh base ganaba a height:100dvh cuando 100vh es
+       mayor que el viewport visible (barras de Safari/Chrome móvil) y el drawer quedaba más alto
+       que la pantalla, sin scroll interno ni forma de llegar a los últimos ítems. */
+    min-height: 0;
+    height: 100vh;
+    height: 100dvh;
+    max-height: 100vh;
+    max-height: 100dvh;
+    overflow: hidden;
+    overscroll-behavior: contain;
     transform: translateX(-100%);
     transition: transform var(--transition-fast);
     z-index: var(--z-nav);
@@ -77,8 +87,10 @@
   }
 
   /* Scroll-lock: bloquea el scroll del contenido detrás del overlay mientras el drawer
-     está abierto. El propio sidebar conserva su overflow-y:auto (scroll interno normal). */
-  body.sidebar-open { overflow: hidden; }
+     está abierto. La lista de enlaces (.sidebar__nav) conserva su scroll interno; el pie queda fijo debajo. */
+  body.sidebar-open { overflow: hidden; overscroll-behavior: none; }
+  /* iOS ignora overflow:hidden en body: el overlay no debe transmitir el arrastre al fondo. */
+  .sidebar-overlay { touch-action: none; overscroll-behavior: contain; }
   body.sidebar-open .sidebar { transform: translateX(0); }
   body.sidebar-open .sidebar-overlay { display: block; }
 

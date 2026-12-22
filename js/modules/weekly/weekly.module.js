@@ -1,15 +1,22 @@
-// Vista semanal: 100% calculada a partir de incomes/expenses existentes vía financeService.
-// No crea ni duplica ninguna entidad.
+// Vista semanal: periodo + resumen + presupuesto + desglose por categoría + movimientos.
+// Sin cálculos aquí: todo sale de services/periodViewService.js, financeService, budgetService y
+// movementsViewService. No crea ni duplica ninguna entidad.
 
 import State from '../../core/state.js';
-import { renderStatCard } from '../../components/stat-card.js';
-import { renderProgressCard } from '../../components/progress-card.js';
+import { createPeriodHeader } from '../../components/period-header.js';
+import { renderPeriodSummary, renderIncomeUsage, renderCategoryShare } from '../../components/period-summary.js';
+import { renderBudgetMeter } from '../../components/budget-meter.js';
+import { renderEmptyState } from '../../components/empty-state.js';
 import { iconMarkup } from '../../components/icons.js';
+import { openMovementForm } from '../shared/movement-form.js';
+import { renderLeftToSpend, renderQuickActions } from '../../components/period-quick.js';
 import { escapeHtml } from '../../core/validators.js';
-import { formatMoney, formatPercent } from '../../core/currency.js';
+import { formatMoney, kpiDelta } from '../../core/currency.js';
 import { formatDateShort, startOfWeek, endOfWeek, getISOWeekNumber, toISODate, parseFlexibleDate } from '../../core/dates.js';
-import { totalIncome, totalExpenses, balance, mandadoTotal, expensesByCategory } from '../../services/financeService.js';
 import { budgetProgress } from '../../services/budgetService.js';
+import { periodOverview, categoryShares } from '../../services/periodViewService.js';
+import { leftToSpend } from '../../services/budgetPlanService.js';
+import { listMovements, shiftPeriod, isCurrentPeriod } from '../../services/movementsViewService.js';
 import BudgetRepository from '../budget/budget.repository.js';
 
 export function renderWeeklyModule(container) {
@@ -17,145 +24,118 @@ export function renderWeeklyModule(container) {
   let referenceDate = settings.selectedWeekDate ? parseFlexibleDate(settings.selectedWeekDate) : new Date();
 
   const root = document.createElement('div');
-  root.className = 'module-view';
+  root.className = 'module-view pv';
   container.appendChild(root);
 
-  function persist() {
+  const header = createPeriodHeader({
+    title: 'Resumen semanal',
+    prevLabel: 'Semana anterior',
+    nextLabel: 'Semana siguiente',
+    pickerSummary: 'Elegir otra semana',
+    picker: { kind: 'date', id: 'weekJump', label: 'Elegir una fecha', onChange: (value) => setDate(parseFlexibleDate(value)) },
+    onPrev: () => setDate(parseFlexibleDate(shiftPeriod({ type: 'week', date: toISODate(referenceDate) }, -1).date)),
+    onNext: () => setDate(parseFlexibleDate(shiftPeriod({ type: 'week', date: toISODate(referenceDate) }, 1).date)),
+    onToday: () => setDate(new Date()),
+  });
+  const content = document.createElement('div');
+  content.className = 'pv-content';
+  root.append(header.element, content);
+
+  function setDate(date) {
+    referenceDate = date;
     State.setSettings({ selectedWeekDate: toISODate(referenceDate) });
-  }
-
-  function goToWeek(offsetWeeks) {
-    const d = new Date(referenceDate);
-    d.setDate(d.getDate() + offsetWeeks * 7);
-    referenceDate = d;
-    persist();
-    render();
-  }
-
-  function goToDate(dateStr) {
-    if (!dateStr) return;
-    referenceDate = parseFlexibleDate(dateStr);
-    persist();
     render();
   }
 
   function render() {
-    root.innerHTML = '';
     const period = { type: 'week', date: referenceDate };
-    const income = totalIncome(period);
-    const expense = totalExpenses(period);
-    const mandado = mandadoTotal(period);
-    const percentUsed = income > 0 ? expense / income : null;
-    const weeklyBudget = BudgetRepository.find('weekly');
-
-    const sections = [renderHeader(), renderNav(), renderStats({ income, expense, mandado })];
-    if (weeklyBudget) {
-      const progressCard = renderProgressCard('Presupuesto semanal', budgetProgress(weeklyBudget, period), { icon: 'target' });
-      progressCard.classList.add('mb-md');
-      sections.push(progressCard);
-    }
-    sections.push(renderUsageBar(percentUsed));
-    sections.push(renderCategoryBreakdown(period));
-    root.append(...sections);
-  }
-
-  function renderHeader() {
-    const wrap = document.createElement('div');
-    wrap.className = 'dashboard-header mb-md';
-    wrap.innerHTML = `
-      <div class="dashboard-header__eyebrow">Finanzas</div>
-      <h2 class="dashboard-header__title">Resumen semanal</h2>
-    `;
-    return wrap;
-  }
-
-  // "¿En qué estoy gastando?" (ver rediseño PASS 3) — mismo expensesByCategory() que ya usa
-  // Mes/Reportes, aplicado al periodo semanal en vez de mensual.
-  function renderCategoryBreakdown(period) {
-    const card = document.createElement('div');
-    card.className = 'card';
-    const rows = expensesByCategory(period)
-      .filter((entry) => entry.total > 0)
-      .sort((a, b) => b.total - a.total)
-      .map((entry) => `<li><span>${escapeHtml(entry.category.name)}</span><span>${formatMoney(entry.total)}</span></li>`)
-      .join('');
-    card.innerHTML = `<div class="card-title mb-md">En qué estás gastando esta semana</div><ul class="breakdown-list">${rows || '<li class="text-muted">Sin gastos esta semana.</li>'}</ul>`;
-    return card;
-  }
-
-  function renderNav() {
     const start = startOfWeek(referenceDate);
     const end = endOfWeek(referenceDate);
+    const label = `Semana ${getISOWeekNumber(referenceDate)}`;
+    header.update({
+      label,
+      caption: `${formatDateShort(start)} – ${formatDateShort(end)}`,
+      isCurrent: isCurrentPeriod({ type: 'week', date: toISODate(referenceDate) }),
+      pickerValue: toISODate(referenceDate),
+    });
 
-    const wrap = document.createElement('div');
-    wrap.className = 'card mb-md';
+    const overview = periodOverview(period);
+    const parts = [
+      renderQuickActions(render),
+      renderLeftToSpend(leftToSpend(period), 'esta semana'),
+      renderPeriodSummary({
+        label: `${label} (${formatDateShort(start)} – ${formatDateShort(end)})`,
+        income: overview.income,
+        expense: overview.expense,
+        balance: overview.balance,
+        deltas: {
+          income: kpiDelta(overview.income, overview.previous.income, { label: 'vs semana anterior' }),
+          expense: kpiDelta(overview.expense, overview.previous.expense, { invert: true, label: 'vs semana anterior' }),
+          balance: kpiDelta(overview.balance, overview.previous.balance, { label: 'vs semana anterior' }),
+        },
+        extras: overview.mandado !== null ? [{ label: 'Mandado', value: formatMoney(overview.mandado) }] : [],
+      }),
+    ];
 
-    const nav = document.createElement('div');
-    nav.className = 'period-nav';
+    const weeklyBudget = BudgetRepository.find('weekly');
+    const aside = document.createElement('div');
+    aside.className = 'pv-col';
+    if (weeklyBudget) {
+      aside.appendChild(renderBudgetMeter({ title: 'Presupuesto semanal', icon: 'target', progress: budgetProgress(weeklyBudget, period) }));
+    }
+    aside.append(
+      renderIncomeUsage(overview.usedRatio, 'de esta semana'),
+      renderCategoryShare({ title: 'En qué estás gastando', data: categoryShares(period), emptyText: 'Sin gastos esta semana.' }),
+    );
 
-    // V2-8: icon buttons (mismo patrón ya usado en Mi Lista/month-year-nav.js) — el texto
-    // "← Semana anterior"/"Semana siguiente →" ocupaba demasiado ancho en mobile.
-    const prevBtn = document.createElement('button');
-    prevBtn.type = 'button';
-    prevBtn.className = 'btn btn--icon btn--ghost';
-    prevBtn.title = 'Semana anterior';
-    prevBtn.setAttribute('aria-label', 'Semana anterior');
-    prevBtn.innerHTML = iconMarkup('chevron-left', { size: 18 });
-    prevBtn.addEventListener('click', () => goToWeek(-1));
+    const main = document.createElement('div');
+    main.className = 'pv-col';
+    main.appendChild(renderMovements(period));
 
-    const label = document.createElement('div');
-    label.className = 'period-nav__label';
-    label.innerHTML = `<strong>Semana ${getISOWeekNumber(referenceDate)}</strong><br><span class="text-muted">${formatDateShort(start)} – ${formatDateShort(end)}</span>`;
-
-    const nextBtn = document.createElement('button');
-    nextBtn.type = 'button';
-    nextBtn.className = 'btn btn--icon btn--ghost';
-    nextBtn.title = 'Semana siguiente';
-    nextBtn.setAttribute('aria-label', 'Semana siguiente');
-    nextBtn.innerHTML = iconMarkup('chevron-right', { size: 18 });
-    nextBtn.addEventListener('click', () => goToWeek(1));
-
-    nav.append(prevBtn, label, nextBtn);
-
-    const jump = document.createElement('details');
-    jump.className = 'period-picker';
-    jump.innerHTML = `<summary>Cambiar de semana</summary><div class="period-nav__jump"><label for="weekJump">Elegir una fecha</label><input type="date" id="weekJump" value="${toISODate(referenceDate)}"></div>`;
-    jump.querySelector('#weekJump').addEventListener('change', (e) => goToDate(e.target.value));
-
-    wrap.append(nav, jump);
-    return wrap;
+    const cols = document.createElement('div');
+    cols.className = 'pv-cols';
+    cols.append(main, aside);
+    parts.push(cols);
+    content.replaceChildren(...parts);
   }
 
-  function renderStats({ income, expense, mandado }) {
-    const grid = document.createElement('div');
-    grid.className = 'stats-grid mb-md';
-
-    grid.appendChild(renderStatCard('Ingresos', formatMoney(income), { icon: 'trending-up', iconTone: 'success' }));
-    grid.appendChild(renderStatCard('Gastos', formatMoney(expense), { icon: 'trending-down', iconTone: 'danger' }));
-    grid.appendChild(renderStatCard('Balance', formatMoney(income - expense), {
-      icon: 'bank', hero: true,
-    }));
-    if (mandado !== null) grid.appendChild(renderStatCard('Mandado', formatMoney(mandado), { icon: 'cart' }));
-
-    return grid;
-  }
-
-  function renderUsageBar(percentUsed) {
-    const card = document.createElement('div');
-    card.className = 'card mb-md';
-
-    if (percentUsed === null) {
-      card.innerHTML = `<div class="card-title">% de ingreso utilizado</div><p class="text-muted mt-md">Sin ingresos registrados esta semana.</p>`;
+  function renderMovements(period) {
+    const card = document.createElement('section');
+    card.className = 'card pv-card';
+    const data = listMovements({ period: { type: 'week', date: toISODate(referenceDate) } });
+    card.innerHTML = `<div class="pv-card__head"><h3 class="pv-card__title">Movimientos de la semana</h3><a class="overview-link" href="#/movimientos">Ver en Movimientos</a></div>`;
+    if (!data.days.length) {
+      card.appendChild(renderEmptyState({
+        iconMarkup: 'receipt',
+        title: 'Sin movimientos esta semana',
+        message: 'Registra un gasto o un ingreso para ver aquí tu semana.',
+        actionLabel: 'Registrar gasto',
+        onAction: () => openMovementForm({ type: 'expense', quick: true, onSaved: render }),
+      }));
       return card;
     }
-
-    const pct = Math.round(percentUsed * 100);
-    const over = pct > 100;
-    card.innerHTML = `
-      <div class="card-title mb-md">% de ingreso utilizado</div>
-      <div class="progress-bar"><div class="progress-bar__fill${over ? ' progress-bar__fill--over' : ''}" style="width:${Math.min(pct, 100)}%"></div></div>
-      <div class="text-muted mt-md">${formatPercent(percentUsed)}${over ? ' — el gasto superó el ingreso de la semana' : ''}</div>
-    `;
+    const list = document.createElement('div');
+    list.className = 'movements-list pv-rows';
+    data.days.forEach((day) => {
+      const heading = document.createElement('h4');
+      heading.className = 'pv-day';
+      heading.textContent = day.label;
+      list.appendChild(heading);
+      day.items.forEach((item) => {
+        const sign = item.kind === 'income' ? '+' : '−';
+        const row = document.createElement('div');
+        row.className = 'movement-row';
+        row.innerHTML = `
+          <span class="movement-row__icon movement-row__icon--${item.kind}" aria-hidden="true">${iconMarkup(item.kind === 'income' ? 'trending-up' : 'trending-down', { size: 18 })}</span>
+          <div class="movement-row__body">
+            <div class="movement-row__title">${escapeHtml(item.row.description)}</div>
+            <div class="movement-row__subtitle">${escapeHtml(item.categoryName)}${item.paid ? ' · Pagado' : item.upcoming ? ' · Próximo' : ''}</div>
+          </div>
+          <span class="movement-row__amount movement-row__amount--${item.kind}">${sign}${formatMoney(item.amount)}</span>`;
+        list.appendChild(row);
+      });
+    });
+    card.appendChild(list);
     return card;
   }
 

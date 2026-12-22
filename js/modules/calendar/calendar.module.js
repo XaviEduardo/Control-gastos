@@ -37,8 +37,14 @@ export function renderCalendarModule(container) {
   let selectedDate = initialDay(month, year);
 
   const root = document.createElement('div');
-  root.className = 'module-view';
+  root.className = 'module-view calendar-view';
   container.appendChild(root);
+
+  // Región aria-live persistente (se reinserta en cada render) para anunciar mes y día elegidos.
+  const live = document.createElement('div');
+  live.className = 'visually-hidden';
+  live.setAttribute('role', 'status');
+  live.setAttribute('aria-live', 'polite');
 
   function persist() {
     State.setSettings({ selectedMonth: month, selectedYear: year });
@@ -61,17 +67,52 @@ export function renderCalendarModule(container) {
 
   function renderHeader() {
     const wrap = document.createElement('div');
-    wrap.className = 'dashboard-header mb-md';
+    wrap.className = 'calendar-head';
+    const isCurrentMonth = month === now.getMonth() && year === now.getFullYear();
     wrap.innerHTML = `
-      <div class="dashboard-header__eyebrow">Calendario</div>
-      <h2 class="dashboard-header__title">${MONTH_NAMES[month]} ${year}</h2>
+      <div>
+        <div class="dashboard-header__eyebrow">Calendario</div>
+        <h2 class="dashboard-header__title">${MONTH_NAMES[month]} ${year}</h2>
+      </div>
     `;
+    const today = document.createElement('button');
+    today.type = 'button';
+    today.className = 'btn btn--ghost calendar-head__today';
+    today.textContent = 'Hoy';
+    today.hidden = isCurrentMonth && selectedDate === toISODate(now);
+    today.addEventListener('click', () => {
+      month = now.getMonth(); year = now.getFullYear(); selectedDate = toISODate(now);
+      persist(); render(); focusSelected();
+    });
+    wrap.appendChild(today);
     return wrap;
+  }
+
+  function focusSelected() {
+    root.querySelector('.calendar-day--selected')?.focus({ preventScroll: true });
+  }
+
+  // Flechas: mueven el día seleccionado (±1 / ±7); si sale del mes, cambia de mes. Inicio/Fin:
+  // primer/último día del mes.
+  function onGridKey(event) {
+    const steps = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
+    let target = null;
+    if (event.key in steps) {
+      target = new Date(`${selectedDate}T12:00:00`);
+      target.setDate(target.getDate() + steps[event.key]);
+    } else if (event.key === 'Home') target = new Date(year, month, 1, 12);
+    else if (event.key === 'End') target = new Date(year, month + 1, 0, 12);
+    if (!target) return;
+    event.preventDefault();
+    selectedDate = toISODate(target);
+    month = target.getMonth(); year = target.getFullYear();
+    persist(); render(); focusSelected();
   }
 
   function render() {
     root.innerHTML = '';
 
+    root.appendChild(live);
     root.appendChild(renderHeader());
     root.appendChild(renderMonthYearNav({
       month,
@@ -86,13 +127,23 @@ export function renderCalendarModule(container) {
     const occurrenceMap = buildOccurrenceMap(gridStart, gridEnd);
     const mandadoId = getMandadoCategoryId();
 
-    root.appendChild(renderGrid({ monthStart, monthEnd, gridStart, gridEnd, occurrenceMap, mandadoId }));
-    root.appendChild(renderDayDetail(occurrenceMap));
+    const layout = document.createElement('div');
+    layout.className = 'calendar-layout';
+    layout.append(
+      renderGrid({ monthStart, monthEnd, gridStart, gridEnd, occurrenceMap, mandadoId }),
+      renderDayDetail(occurrenceMap),
+    );
+    root.appendChild(layout);
+    const dayCounts = occurrenceMap.get(selectedDate) || { incomes: [], expenses: [] };
+    live.textContent = '';
+    setTimeout(() => {
+      live.textContent = `${MONTH_NAMES[month]} ${year}. ${formatDateLong(selectedDate)}: ${dayCounts.incomes.length} ingresos, ${dayCounts.expenses.length} gastos.`;
+    }, 50);
   }
 
   function renderGrid({ monthStart, monthEnd, gridStart, gridEnd, occurrenceMap, mandadoId }) {
     const card = document.createElement('div');
-    card.className = 'card mb-md';
+    card.className = 'card calendar-card';
 
     const headerRow = document.createElement('div');
     headerRow.className = 'calendar-grid calendar-grid--header';
@@ -105,6 +156,10 @@ export function renderCalendarModule(container) {
 
     const grid = document.createElement('div');
     grid.className = 'calendar-grid';
+    grid.setAttribute('role', 'group');
+    grid.setAttribute('aria-label', 'Días del mes. Usa las flechas para moverte entre días.');
+    grid.addEventListener('keydown', onGridKey);
+    let monthEvents = 0;
 
     const todayIso = toISODate(new Date());
     let cursor = new Date(gridStart);
@@ -112,6 +167,7 @@ export function renderCalendarModule(container) {
       const iso = toISODate(cursor);
       const inMonth = cursor >= monthStart && cursor <= monthEnd;
       const dayData = occurrenceMap.get(iso) || { incomes: [], expenses: [] };
+      if (inMonth) monthEvents += dayData.incomes.length + dayData.expenses.length;
       const hasMandado = dayData.expenses.some((e) => e.categoryId === mandadoId);
 
       const cell = document.createElement('button');
@@ -124,6 +180,7 @@ export function renderCalendarModule(container) {
       ].filter(Boolean).join(' ');
       cell.setAttribute('aria-label', `${formatDateLong(cursor)}. Ingresos: ${dayData.incomes.length}. Gastos: ${dayData.expenses.length}.${hasMandado ? ' Incluye mandado.' : ''}`);
       cell.setAttribute('aria-pressed', String(iso === selectedDate));
+      cell.tabIndex = iso === selectedDate ? 0 : -1; // un solo tab-stop; flechas dentro de la cuadrícula
       if (iso === todayIso) cell.setAttribute('aria-current', 'date');
       // El texto (icono SVG+conteo) vive en un <span> aparte para poder ocultarlo por CSS en
       // móvil y dejar el badge como un punto de color compacto (ver css/responsive.css) —
@@ -133,9 +190,9 @@ export function renderCalendarModule(container) {
       cell.innerHTML = `
         <span class="calendar-day__number">${cursor.getDate()}</span>
         <span class="calendar-day__badges">
-          ${dayData.incomes.length ? `<span class="calendar-badge calendar-badge--income"><span class="calendar-badge__label">${iconMarkup('trending-up', { size: 10 })}${dayData.incomes.length}</span></span>` : ''}
-          ${dayData.expenses.length ? `<span class="calendar-badge calendar-badge--expense"><span class="calendar-badge__label">${iconMarkup('trending-down', { size: 10 })}${dayData.expenses.length}</span></span>` : ''}
-          ${hasMandado ? `<span class="calendar-badge calendar-badge--mandado"><span class="calendar-badge__label">${iconMarkup('cart', { size: 10 })}</span></span>` : ''}
+          ${dayData.incomes.length ? `<span class="calendar-badge calendar-badge--income">${iconMarkup('trending-up', { size: 12 })}<span class="calendar-badge__count">${dayData.incomes.length}</span></span>` : ''}
+          ${dayData.expenses.length ? `<span class="calendar-badge calendar-badge--expense">${iconMarkup('trending-down', { size: 12 })}<span class="calendar-badge__count">${dayData.expenses.length}</span></span>` : ''}
+          ${hasMandado ? `<span class="calendar-badge calendar-badge--mandado">${iconMarkup('cart', { size: 12 })}</span>` : ''}
         </span>
       `;
       cell.addEventListener('click', () => {
@@ -152,40 +209,49 @@ export function renderCalendarModule(container) {
 
     const legend = document.createElement('div');
     legend.className = 'calendar-legend';
-    legend.innerHTML = '<span><i class="calendar-badge--income"></i>Ingreso</span><span><i class="calendar-badge--expense"></i>Gasto</span><span><i class="calendar-badge--mandado"></i>Mandado</span>';
-    card.append(headerRow, grid, legend);
+    legend.innerHTML = `<span class="calendar-badge calendar-badge--income">${iconMarkup('trending-up', { size: 12 })}Ingresos</span>
+      <span class="calendar-badge calendar-badge--expense">${iconMarkup('trending-down', { size: 12 })}Gastos</span>
+      <span class="calendar-badge calendar-badge--mandado">${iconMarkup('cart', { size: 12 })}Mandado</span>
+      <span class="calendar-legend__today">Hoy</span>`;
+    card.append(headerRow, grid);
+    if (!monthEvents) {
+      const hint = document.createElement('p');
+      hint.className = 'calendar-hint';
+      hint.textContent = 'Sin movimientos este mes. Toca un día para agregar un ingreso o gasto.';
+      card.appendChild(hint);
+    }
+    card.appendChild(legend);
     return card;
   }
 
   function renderDayDetail(occurrenceMap) {
     const card = document.createElement('div');
-    card.className = 'card';
+    card.className = 'card calendar-detail';
 
     const dayData = occurrenceMap.get(selectedDate) || { incomes: [], expenses: [] };
     const totalIncomeDay = dayData.incomes.reduce((sum, i) => sum + (Number(i.amount) || 0), 0);
     const totalExpenseDay = dayData.expenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
 
     const header = document.createElement('div');
-    header.className = 'flex justify-between items-center gap-sm mb-md';
-    header.style.flexWrap = 'wrap';
+    header.className = 'calendar-detail__head';
 
     const title = document.createElement('div');
     title.className = 'card-title';
     title.textContent = formatDateLong(selectedDate);
 
     const actions = document.createElement('div');
-    actions.className = 'flex gap-sm';
+    actions.className = 'calendar-detail__actions';
 
     const addIncomeBtn = document.createElement('button');
     addIncomeBtn.type = 'button';
     addIncomeBtn.className = 'btn btn--ghost';
-    addIncomeBtn.textContent = '+ Ingreso';
+    addIncomeBtn.innerHTML = `${iconMarkup('plus', { size: 16 })} Ingreso`;
     addIncomeBtn.addEventListener('click', () => openMovementForm({ type: 'income', defaultDate: selectedDate, onSaved: render }));
 
     const addExpenseBtn = document.createElement('button');
     addExpenseBtn.type = 'button';
     addExpenseBtn.className = 'btn btn--primary';
-    addExpenseBtn.textContent = '+ Gasto';
+    addExpenseBtn.innerHTML = `${iconMarkup('plus', { size: 16 })} Gasto`;
     addExpenseBtn.addEventListener('click', () => openMovementForm({ type: 'expense', defaultDate: selectedDate, onSaved: render }));
 
     actions.append(addIncomeBtn, addExpenseBtn);

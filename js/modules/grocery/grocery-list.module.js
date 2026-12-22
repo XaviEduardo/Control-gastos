@@ -27,6 +27,7 @@ import {
 import { renderItemRow, describeItem } from './grocery-item-row.js';
 import { openShoppingItemSheet } from './shopping-item-sheet.js';
 import { openGroceryItemForm } from './grocery-list-item-form.js';
+import { groceryBudgetCheck } from '../../services/budgetPlanService.js';
 
 const FILTERS = [
   { id: 'pending', label: 'Pendientes' },
@@ -490,6 +491,8 @@ export function renderGroceryListModule(container) {
     if (sub) {
       const parts = [`${p.pending} pendiente${p.pending === 1 ? '' : 's'}`, `Est. ${formatMoney(p.estimatedTotal)}`];
       if (p.budget !== null) parts.push(`Presupuesto ${formatMoney(p.budget)}`);
+      const check = p.total ? groceryBudgetCheck(p.estimatedTotal, { type: 'month', date: new Date() }) : null;
+      if (check) parts.push(check.over ? `Excede tu presupuesto de mandado por ${formatMoney(Math.abs(check.after))}` : `Mandado del mes: quedan ${formatMoney(check.remaining)}`);
       sub.textContent = parts.join(' · ');
     }
     const finishBtn = root.querySelector('[data-finish]');

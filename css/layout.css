@@ -2,6 +2,7 @@
   display: grid;
   grid-template-columns: var(--sidebar-width) 1fr;
   min-height: 100vh;
+  min-height: 100dvh;
 }
 
 /* Pantalla de login: estilos en css/auth.css (T9, identidad propia). */
@@ -50,8 +51,9 @@
   padding: max(var(--space-md), env(safe-area-inset-top)) var(--space-sm) max(var(--space-md), env(safe-area-inset-bottom)) var(--space-sm);
   position: sticky;
   top: 0;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
+  /* La barra NO hace scroll por sí sola: su lista de enlaces (.sidebar__nav) sí, y el pie queda
+     siempre visible debajo, sin superponerse nunca al último ítem. */
+  overflow: hidden;
 }
 
 .sidebar__brand {
@@ -108,6 +110,57 @@
 .sidebar__link--secondary .sidebar__icon svg { width: 16px; height: 16px; }
 .sidebar__link--secondary:hover { color: var(--color-primary); }
 .sidebar__link--secondary.sidebar__link--active { color: var(--color-sidebar-text-active); }
+
+/* Sidebar en columna: marca (fija) + lista de enlaces (scroll propio) + pie (fijo). */
+.sidebar { display: flex; flex-direction: column; }
+.sidebar > * { flex: none; }
+.sidebar > .sidebar__nav {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.sidebar__footer {
+  flex: none;
+  margin-top: var(--space-sm);
+  padding-top: var(--space-sm);
+  background: var(--color-sidebar-bg);
+  border-top: 1px solid var(--color-border);
+}
+.sidebar__signout {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  width: 100%;
+  min-height: var(--control-height);
+  padding: var(--space-sm);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  font: inherit;
+  text-align: left;
+  color: var(--color-sidebar-text);
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+.sidebar__signout:hover { background: var(--color-danger-soft); color: var(--color-text); }
+.sidebar__signout:disabled { opacity: 0.6; cursor: progress; }
+.sidebar__avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+  font-weight: var(--font-weight-bold);
+}
+.sidebar__signout-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.sidebar__signout-label { font-size: var(--font-size-md); font-weight: var(--font-weight-medium); color: var(--color-text); }
+.sidebar__signout-hint { font-size: var(--font-size-xs); color: var(--color-text-secondary); }
 
 .app-main {
   display: flex;

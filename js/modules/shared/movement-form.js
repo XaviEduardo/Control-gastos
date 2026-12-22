@@ -6,12 +6,14 @@ import { openModal } from '../../components/modal.js';
 import { showToast } from '../../components/toast.js';
 import { createCategoryRepository } from './category-repository.js';
 import { toISODate, formatDateShort } from '../../core/dates.js';
+import { formatMoney } from '../../core/currency.js';
 import { isRequired, isPositiveNumber, isValidDate, validate, escapeHtml } from '../../core/validators.js';
-import { FREQUENCY_OPTIONS, frequencyLabel } from '../../services/recurrenceService.js';
+import { FREQUENCY_OPTIONS, frequencyLabel, recurrenceSummary } from '../../services/recurrenceService.js';
 import MovementTemplateRepository from './movement-template.repository.js';
-import { templateToMovementPayload, topExpenseCategories, lastUsedCategoryId } from '../../services/movementTemplateService.js';
+import { templateToMovementPayload, topExpenseCategories, lastUsedCategoryId, frequentIncomes } from '../../services/movementTemplateService.js';
 import { saveMovementWithHistory } from './amount-change-dialog.js';
 import ExpenseRepository from '../expenses/expense.repository.js';
+import IncomeRepository from '../income/income.repository.js';
 
 const incomeTypeRepo = createCategoryRepository('incomeTypes');
 const expenseCategoryRepo = createCategoryRepository('expenseCategories');
@@ -20,7 +22,7 @@ const expenseCategoryRepo = createCategoryRepository('expenseCategories');
  * defecto al crear un gasto. existing: registro a editar. defaultDate: fecha inicial ISO. */
 export function openMovementForm({ type, existing, defaultDate, onSaved, quick }) {
   const isIncome = type === 'income';
-  const isQuick = !existing && (quick ?? !isIncome);
+  const isQuick = !existing && (quick ?? true);
   const categoryRepo = isIncome ? incomeTypeRepo : expenseCategoryRepo;
   const categories = categoryRepo.list({ includeInactive: false });
   const existingCategoryId = isIncome ? existing?.incomeTypeId : existing?.categoryId;
@@ -84,8 +86,16 @@ export function openMovementForm({ type, existing, defaultDate, onSaved, quick }
       <label for="${formId}-endDate">Termina el (opcional)</label>
       <input type="date" id="${formId}-endDate" name="endDate" value="${escapeHtml(existing?.endDate || '')}">
     </div>`;
+  const typeSwitchHtml = `
+    <div class="chip-row movement-form__type" role="group" aria-label="Tipo de movimiento">
+      <button type="button" class="chip" data-switch-type="expense" aria-pressed="${!isIncome}">Gasto</button>
+      <button type="button" class="chip" data-switch-type="income" aria-pressed="${isIncome}">Ingreso</button>
+    </div>`;
+  const incomeChipsHtml = isIncome ? '<div class="chip-row" role="group" aria-label="Ingresos frecuentes" data-income-chips></div>' : '';
   if (isQuick) {
     form.innerHTML = `
+    ${typeSwitchHtml}
+    ${incomeChipsHtml}
     ${amountHtml}
     ${categoryHtml}
     ${descriptionHtml}
@@ -93,6 +103,7 @@ export function openMovementForm({ type, existing, defaultDate, onSaved, quick }
       <summary><span>Fecha y repetición</span><span class="movement-form__summary" data-options-summary></span></summary>
       <div class="form-grid">
         <div class="movement-form__schedule">${dateHtml}${recurrenceHtml}</div>
+        <p class="movement-form__hint" data-recurrence-hint aria-live="polite"></p>
       </div>
     </details>
     ${templateHtml ? `<details><summary>Usar plantilla</summary><div class="form-grid">${templateHtml}</div></details>` : ''}
@@ -105,6 +116,7 @@ export function openMovementForm({ type, existing, defaultDate, onSaved, quick }
     <div class="form-row">${amountHtml}${dateHtml}</div>
     ${categoryHtml}
     ${recurrenceHtml}
+    <p class="movement-form__hint" data-recurrence-hint aria-live="polite"></p>
     <p class="form-error hidden" role="alert"></p>
   `;
   }
@@ -173,6 +185,13 @@ export function openMovementForm({ type, existing, defaultDate, onSaved, quick }
     const recurrence = freqSelect.value === 'once' ? 'Sin repetición' : frequencyLabel(freqSelect.value);
     optionsSummary.textContent = `${date} · ${recurrence}`;
   };
+  const recurrenceHint = form.querySelector('[data-recurrence-hint]');
+  const syncRecurrenceHint = () => {
+    if (!recurrenceHint) return;
+    recurrenceHint.textContent = recurrenceSummary({
+      frequency: freqSelect.value, intervalDays: intervalInput.value, date: dateInput.value, endDate: endDateInput.value,
+    });
+  };
   const syncFrequencyFields = () => {
     const isCustom = freqSelect.value === 'custom';
     const isRecurring = freqSelect.value !== 'once';
@@ -181,10 +200,43 @@ export function openMovementForm({ type, existing, defaultDate, onSaved, quick }
     intervalInput.disabled = !isCustom;
     endDateInput.disabled = !isRecurring;
     syncOptionsSummary();
+    syncRecurrenceHint();
   };
   freqSelect.addEventListener('change', syncFrequencyFields);
+  [dateInput, intervalInput, endDateInput].forEach((input) => input.addEventListener('input', syncRecurrenceHint));
   dateInput.addEventListener('input', syncOptionsSummary);
   syncFrequencyFields();
+
+  const incomeChipRow = form.querySelector('[data-income-chips]');
+  if (incomeChipRow) {
+    frequentIncomes(IncomeRepository.list(), 3)
+      .filter((item) => categories.some((c) => c.id === item.incomeTypeId))
+      .forEach((item) => {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'chip';
+        chip.textContent = `${item.description || 'Ingreso'} · ${formatMoney(item.amount)}`;
+        chip.setAttribute('aria-label', `Repetir ingreso ${item.description || ''} de ${formatMoney(item.amount)}`);
+        chip.addEventListener('click', () => {
+          form.querySelector(`#${formId}-description`).value = item.description || '';
+          amountInput.value = item.amount;
+          categorySelect.value = item.incomeTypeId;
+          freqSelect.value = item.frequency;
+          intervalInput.value = item.intervalDays;
+          syncFrequencyFields();
+          if (moreOptions && item.frequency !== 'once') moreOptions.open = true;
+          amountInput.focus();
+        });
+        incomeChipRow.appendChild(chip);
+      });
+    incomeChipRow.hidden = !incomeChipRow.childElementCount;
+  }
+
+  form.querySelectorAll('[data-switch-type]').forEach((btn) => btn.addEventListener('click', () => {
+    if (btn.dataset.switchType === type) return;
+    modal.close();
+    openMovementForm({ type: btn.dataset.switchType, defaultDate, onSaved, quick: true });
+  }));
 
   let appliedTemplatePayload = null;
   const templateSelect = form.querySelector(`#${formId}-template`);
@@ -279,7 +331,9 @@ export function openMovementForm({ type, existing, defaultDate, onSaved, quick }
 
     modal.close();
     if (result.status === 'split') showToast(`Nuevo monto aplicado desde el ${formatDateShort(result.startDate)}; el historial se conserva`);
-    else showToast(existing ? `${isIncome ? 'Ingreso' : 'Gasto'} actualizado` : `${isIncome ? 'Ingreso' : 'Gasto'} agregado`);
+    else if (isIncome && !existing) {
+      showToast('Ingreso agregado', { action: { label: 'Ajustar presupuesto', onClick: () => { window.location.hash = '#/presupuesto'; } } });
+    } else showToast(existing ? `${isIncome ? 'Ingreso' : 'Gasto'} actualizado` : `${isIncome ? 'Ingreso' : 'Gasto'} agregado`);
     onSaved?.();
   });
 }

@@ -6,7 +6,7 @@
 // horario de verano un día puede durar 23 o 25 horas, y sumar 86400000 ms dejaría la ocurrencia
 // a las 23:00 del día anterior (toISODate devolvería la fecha equivocada).
 
-import { parseFlexibleDate } from '../core/dates.js';
+import { parseFlexibleDate, formatDateShort } from '../core/dates.js';
 
 export const FREQUENCY_OPTIONS = [
   { value: 'once', label: 'Único' },
@@ -27,6 +27,22 @@ export function frequencyLabel(value) {
 /** true si el movimiento se repite (cualquier frecuencia distinta de 'once'). */
 export function isRecurring(item) {
   return !!item?.frequency && item.frequency !== 'once';
+}
+
+/** Frase simple para el formulario: "Se registrará cada 14 días a partir del 5 dic". '' si es único
+ * o si falta la fecha. */
+export function recurrenceSummary({ frequency, intervalDays, date, endDate } = {}) {
+  if (!frequency || frequency === 'once' || !date) return '';
+  const every = {
+    weekly: 'cada semana',
+    biweekly: 'cada 14 días',
+    semimonthly: 'los días 15 y último de cada mes',
+    monthly: 'cada mes',
+    yearly: 'cada año',
+  }[frequency] || (Number(intervalDays) > 0 ? `cada ${Number(intervalDays)} días` : '');
+  if (!every) return '';
+  const end = endDate ? ` hasta el ${formatDateShort(endDate)}` : '';
+  return `Se registrará ${every} a partir del ${formatDateShort(date)}${end}.`;
 }
 
 function localMidnight(date) {

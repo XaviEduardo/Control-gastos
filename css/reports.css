@@ -1,0 +1,26 @@
+/* ===== Reportes (rediseño) =====
+   Complementa overview.css (tarjetas, KPIs, gráficas). Colores solo de tokens (--chart-1..8). */
+.overview-reports .reports-head { display: flex; flex-direction: column; gap: 2px; }
+.reports-head__title { font-size: var(--font-size-xl); font-weight: var(--font-weight-bold); letter-spacing: -0.02em; }
+.reports-head__range { color: var(--color-text-secondary); font-size: var(--font-size-sm); }
+.overview-reports .reports-section { margin-top: var(--space-sm); }
+.overview-reports .reports-section .overview-caption { margin-top: 2px; }
+
+.overview-reports .overview-filters { padding: var(--space-md); }
+.overview-reports .overview-filters .filter-switch__button { min-height: var(--control-height); }
+.overview-reports .overview-filters :is(button, input, select, summary):focus-visible,
+.overview-reports :is(summary, select):focus-visible { outline: 3px solid var(--color-focus); outline-offset: 2px; }
+
+/* Gráficas: nunca desbordan; el wrapper recorta y la altura se adapta al ancho. */
+.overview-reports .chart-card, .overview-reports .overview-prices { overflow: hidden; }
+.overview-reports .chart-wrapper { width: 100%; }
+.overview-reports .chart-wrapper:focus-visible { outline: 3px solid var(--color-focus); outline-offset: 2px; }
+.overview-reports .overview-values summary { min-height: 44px; display: flex; align-items: center; }
+.overview-reports .overview-values .breakdown-list { max-height: 260px; overflow-y: auto; }
+
+/* Reparto: el color de la serie se acompaña con nombre, importe y porcentaje. */
+.overview-reports .overview-distribution li strong { font-weight: var(--font-weight-bold); white-space: nowrap; }
+.overview-reports .breakdown-list li { font-size: var(--font-size-sm); min-height: 36px; }
+.overview-reports .overview-prices .flex { min-width: 0; }
+.overview-reports .overview-prices select { max-width: 100%; }
+.overview-reports .overview-filters label { font-size: var(--font-size-sm); }

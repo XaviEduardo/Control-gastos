@@ -8,7 +8,6 @@
 import State from '../../core/state.js';
 import StorageService from '../../core/storage.js';
 import { setCurrency } from '../../core/currency.js';
-import { signOut } from '../../core/auth.js';
 import {
   PALETTES, getAppearance, setMode, setPalette,
 } from '../../core/theme.js';
@@ -89,7 +88,7 @@ export function renderSettingsModule(container, initialSection) {
       grocery: [renderCatalogSection, renderMandadoCategorySection, renderGrocerySection, () => renderUnitsSection({ onChange: render })],
       appearance: [renderAppearanceSection],
       reminders: [renderRemindersSection],
-      data: [renderSyncSection, renderAccountSection, renderBackupSection, renderDataSection, renderResetSection],
+      data: [renderSyncSection, renderBackupSection, renderDataSection, renderResetSection],
     };
   }
 
@@ -622,24 +621,6 @@ export function renderSettingsModule(container, initialSection) {
       },
     });
     return renderSection('Borrado de datos', [row]);
-  }
-
-  // ---------- Cuenta ----------
-
-  function renderAccountSection() {
-    const row = settingsActionRow({
-      icon: 'arrow-up-right',
-      title: 'Cerrar sesión',
-      subtitle: 'Salir de esta cuenta en este dispositivo',
-      onAction: async () => {
-        // Sube lo pendiente antes de cerrar sesión; si no hay red, los cambios siguen marcados
-        // como pendientes en este dispositivo y se suben al volver a entrar.
-        await StorageService.flush();
-        await signOut();
-        window.location.reload();
-      },
-    });
-    return renderSection('Cuenta', [row]);
   }
 
   render();

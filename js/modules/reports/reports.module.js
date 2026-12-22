@@ -1,6 +1,7 @@
 import State from '../../core/state.js';
 import { totalIncome, totalExpenses, mandadoTotal, previousPeriod, balance, getPeriodRange } from '../../services/financeService.js';
 import { renderEmptyState } from '../../components/empty-state.js';
+import { escapeHtml } from '../../core/validators.js';
 import { renderStatCard } from '../../components/stat-card.js';
 import { renderMonthYearNav } from '../../components/month-year-nav.js';
 import { formatMoney, kpiDelta } from '../../core/currency.js';
@@ -25,6 +26,11 @@ export function renderReportsModule(container) {
   const root = document.createElement('div');
   root.className = 'module-view overview overview-reports';
   container.appendChild(root);
+
+  const live = document.createElement('div');
+  live.className = 'visually-hidden';
+  live.setAttribute('role', 'status');
+  live.setAttribute('aria-live', 'polite');
 
   function destroyCharts() {
     charts.forEach((chart) => chart.destroy());
@@ -51,13 +57,18 @@ export function renderReportsModule(container) {
     root.replaceChildren();
     const period = currentPeriod();
     const [start, end] = getPeriodRange(period);
-    const heading = document.createElement('h2');
-    heading.className = 'section-title';
-    heading.textContent = `Resumen del ${formatDateShort(start)} al ${formatDateShort(end)}`;
-    root.append(renderPeriodSelector(), heading);
+    const heading = document.createElement('div');
+    heading.className = 'reports-head';
+    heading.innerHTML = `<h2 class="reports-head__title">${PERIOD_LABELS[period.type]}</h2>
+      <p class="reports-head__range">Del ${escapeHtml(formatDateShort(start))} al ${escapeHtml(formatDateShort(end))}</p>`;
+    root.append(live, heading, renderPeriodSelector());
+    // La región aria-live persiste entre renders para que el lector anuncie el nuevo periodo.
+    live.textContent = '';
+    setTimeout(() => { live.textContent = `Reporte de ${PERIOD_LABELS[period.type].toLowerCase()}, del ${formatDateShort(start)} al ${formatDateShort(end)}`; }, 50);
 
     if (State.getCollection('incomes').length || State.getCollection('expenses').length) {
       root.appendChild(renderSummary(period));
+      root.appendChild(sectionTitle('Gráficas', 'Ingresos y gastos del periodo y de los anteriores.'));
       const grid = document.createElement('div');
       grid.className = 'charts-grid';
       root.appendChild(grid);
@@ -73,18 +84,24 @@ export function renderReportsModule(container) {
       }));
     }
 
+    root.appendChild(sectionTitle('Mandado', 'Productos y ahorro de las listas de este periodo.'));
     const grocery = document.createElement('div');
     grocery.className = 'overview-insights';
     grocery.append(renderTopProducts(period), renderSavingsSection(period));
     root.appendChild(grocery);
-    const prices = document.createElement('div');
-    prices.innerHTML = '<h2 class="section-title">Precios y tiendas</h2><p class="overview-caption">Todo tu historial, sin el filtro de fechas.</p>';
-    root.appendChild(prices);
+    root.appendChild(sectionTitle('Precios y tiendas', 'Todo tu historial, sin el filtro de fechas.'));
     renderPriceEvolutionSection(root, priceEvolutionState, charts, () => {
       render();
       root.querySelector('#reportsPriceProduct')?.focus({ preventScroll: true });
     });
     root.appendChild(renderCheapestStores());
+  }
+
+  function sectionTitle(title, caption) {
+    const wrap = document.createElement('div');
+    wrap.className = 'reports-section';
+    wrap.innerHTML = `<h2 class="section-title">${escapeHtml(title)}</h2><p class="overview-caption">${escapeHtml(caption)}</p>`;
+    return wrap;
   }
 
   // ---------- Selector de periodo (Semana / Mes / Año) ----------
@@ -154,6 +171,8 @@ export function renderReportsModule(container) {
 
     const grid = document.createElement('div');
     grid.className = 'stats-grid';
+    grid.setAttribute('role', 'group');
+    grid.setAttribute('aria-label', 'Resumen del periodo');
     grid.appendChild(renderStatCard('Ingresos', formatMoney(income), {
       icon: 'trending-up', iconTone: 'success', delta: kpiDelta(income, totalIncome(prev), { label: deltaLabel }),
     }));

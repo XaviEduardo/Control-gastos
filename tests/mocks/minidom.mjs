@@ -21,6 +21,7 @@ class El {
   appendChild(c) { if (typeof c === 'string') { const t = new El('#text'); t._text = c; c = t; } c._detach(); c.parentElement = this; this.children.push(c); return c; }
   append(...cs) { cs.forEach((c) => this.appendChild(c)); }
   prepend(c) { c._detach(); c.parentElement = this; this.children.unshift(c); }
+  replaceChildren(...cs) { this.children = []; cs.forEach((c) => this.appendChild(c)); }
   remove() { this._detach(); }
   replaceWith(n) { const p = this.parentElement; if (!p) return; n._detach(); const i = p.children.indexOf(this); p.children[i] = n; n.parentElement = p; this.parentElement = null; }
   get isConnected() { let n = this; while (n.parentElement) n = n.parentElement; return n === globalThis.document.body; }
@@ -57,12 +58,12 @@ function matches(e, sel, scope) {
   return true;
 }
 function parseInto(root, html) {
-  const re = /<!--[\s\S]*?-->|<\/([a-zA-Z0-9]+)\s*>|<([a-zA-Z0-9]+)((?:\s+[\w-:]+(?:="[^"]*")?)*)\s*\/?>|([^<]+)/g;
+  const re = /<!--[\s\S]*?-->|<\/([a-zA-Z0-9]+)\s*>|<([a-zA-Z0-9]+)((?:\s+[\w-:]+(?:="[^"]*")?)*)\s*(\/?)>|([^<]+)/g;
   let cur = root, m;
   while ((m = re.exec(html))) {
     if (m[1]) { if (cur !== root) cur = cur.parentElement; }
-    else if (m[2]) { const el = new El(m[2]); (m[3] || '').replace(/([\w-:]+)(?:="([^"]*)")?/g, (_, k, v) => { el.attrs[k] = v ?? ''; if (k === 'selected' ) el.selected = true; if (k === 'value') el.value = v; return ''; }); cur.appendChild(el); if (!VOID.has(m[2].toLowerCase())) cur = el; }
-    else if (m[4] && m[4].trim()) { const t = new El('#text'); t._text = m[4]; cur.appendChild(t); }
+    else if (m[2]) { const el = new El(m[2]); (m[3] || '').replace(/([\w-:]+)(?:="([^"]*)")?/g, (_, k, v) => { el.attrs[k] = v ?? ''; if (k === 'selected' ) el.selected = true; if (k === 'value') el.value = v; return ''; }); cur.appendChild(el); if (!m[4] && !VOID.has(m[2].toLowerCase())) cur = el; }
+    else if (m[5] && m[5].trim()) { const t = new El('#text'); t._text = m[5]; cur.appendChild(t); }
   }
 }
 const body = new El('body');

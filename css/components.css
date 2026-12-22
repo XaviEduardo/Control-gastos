@@ -71,7 +71,7 @@
   /* min-height:100vh como piso seguro; height:100dvh sigue el viewport visual real (mismo
      razonamiento que .sidebar en css/layout.css) — necesario para que .modal--form pueda
      ocupar "casi toda la pantalla" en móvil sin desbordar detrás de la barra del navegador. */
-  min-height: 100vh;
+  height: 100vh;
   height: 100dvh;
   background: rgba(15, 23, 42, 0.45);
   display: flex;
@@ -79,6 +79,7 @@
   justify-content: center;
   padding: var(--space-md);
   z-index: 50;
+  overscroll-behavior: contain;
 }
 
 /* display:flex column: el header y el footer se quedan fijos y solo .modal-body scrollea
@@ -90,6 +91,7 @@
   width: 100%;
   max-width: 480px;
   max-height: 90vh;
+  max-height: 90dvh;
   display: flex;
   flex-direction: column;
   box-shadow: var(--shadow-md);
@@ -131,6 +133,7 @@
   min-height: 0;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
   padding: var(--space-lg);
 }
 
@@ -1310,3 +1313,8 @@ body.has-bottom-bar .toast-container { bottom: calc(var(--space-lg) + 80px); }
   .import-row__category { grid-column: 2; }
 }
 .import-tabs + .form-grid[hidden], .form-grid[hidden][role="tabpanel"] { display: none; }
+
+/* Selector Gasto/Ingreso del formulario rápido (el estado activo se lee de aria-pressed). */
+.movement-form__type { gap: var(--space-sm); }
+.movement-form__type .chip { flex: 1 1 0; justify-content: center; min-height: var(--control-height); }
+.movement-form__type .chip[aria-pressed="true"] { background: var(--color-primary-soft); border-color: var(--color-primary); color: var(--color-primary); font-weight: var(--font-weight-medium); }

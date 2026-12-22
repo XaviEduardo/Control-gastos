@@ -104,3 +104,33 @@ export function lastUsedCategoryId(expenses = [], categories = []) {
   });
   return best ? best.categoryId : '';
 }
+
+/** Ingresos frecuentes para captura rápida: agrupa por concepto+tipo+monto (sin distinguir
+ * mayúsculas), ordena por veces usado y luego por más reciente, y devuelve hasta `limit`
+ * { description, incomeTypeId, amount, frequency, intervalDays } (usa el registro más reciente
+ * de cada grupo). Ignora ingresos sin monto o sin tipo. */
+export function frequentIncomes(incomes = [], limit = 3) {
+  const groups = new Map();
+  incomes.forEach((income) => {
+    const amount = Number(income.amount);
+    if (!(amount > 0) || !income.incomeTypeId) return;
+    const key = `${String(income.description || '').trim().toLowerCase()}|${income.incomeTypeId}|${amount}`;
+    const time = usageTime(income);
+    const entry = groups.get(key);
+    if (!entry) groups.set(key, { income, count: 1, last: time });
+    else {
+      entry.count += 1;
+      if (time >= entry.last) { entry.income = income; entry.last = time; }
+    }
+  });
+  return [...groups.values()]
+    .sort((a, b) => (b.count - a.count) || (b.last - a.last))
+    .slice(0, limit)
+    .map(({ income }) => ({
+      description: income.description,
+      incomeTypeId: income.incomeTypeId,
+      amount: Number(income.amount),
+      frequency: income.frequency || 'once',
+      intervalDays: income.customRule?.intervalDays || 30,
+    }));
+}

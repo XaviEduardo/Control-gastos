@@ -12,6 +12,7 @@ import { showToast } from '../../components/toast.js';
 import { formatMoney } from '../../core/currency.js';
 import { escapeHtml } from '../../core/validators.js';
 import { unitLabel } from './units.js';
+import { groceryBudgetCheck } from '../../services/budgetPlanService.js';
 
 const categoryRepo = createCategoryRepository('groceryCategories');
 const formatQty = (q) => (Number.isInteger(q) ? String(q) : String(Math.round(q * 100) / 100));
@@ -317,6 +318,10 @@ export function renderGroceryBuilderModule(container) {
     summary.innerHTML = p.total
       ? `<strong>${p.total} producto${p.total === 1 ? '' : 's'}</strong> · Est. ${escapeHtml(formatMoney(p.estimatedTotal))}`
       : '<span class="builder-bar__hint">Agrega un producto</span>';
+    const check = p.total ? groceryBudgetCheck(p.estimatedTotal, { type: 'month', date: new Date() }) : null;
+    if (check) {
+      summary.insertAdjacentHTML('beforeend', `<div class="grocery-budget-note${check.over ? ' grocery-budget-note--over' : ''}">${escapeHtml(check.text)}</div>`);
+    }
     const empty = p.total === 0;
     go.setAttribute('aria-disabled', String(empty));
     go.classList.toggle('btn--disabled', empty);

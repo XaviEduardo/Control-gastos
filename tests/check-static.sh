@@ -70,6 +70,9 @@ grep -q "CACHE_NAME *=" sw.js || sw_bad="$sw_bad
      sw.js sin CACHE_NAME"
 if [ -z "$sw_bad" ]; then ok "service worker consistente ($(grep -m1 'CACHE_NAME *=' sw.js | tr -s ' '))"; else bad "service worker:$sw_bad"; fi
 
+# 3b) Zoom accesible: el viewport no debe bloquear el zoom.
+if grep -qiE 'user-scalable *= *(no|0)|maximum-scale' index.html; then bad "viewport bloquea zoom (user-scalable/maximum-scale)"; else ok "viewport sin bloqueo de zoom"; fi
+
 # 4) Espacios en blanco / marcadores de conflicto en cambios sin commitear.
 if dif="$(git diff --check 2>&1)"; then ok "git diff --check"; else bad "git diff --check:"; printf '%s\n' "$dif" | head -15 | sed 's/^/     /'; fi
 

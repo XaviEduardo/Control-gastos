@@ -3,7 +3,7 @@
 // se dejan pasar intactas sin pasar por 'respondWith' en absoluto — esta app sincroniza datos
 // reales en vivo con Supabase, así que esas peticiones NUNCA deben servirse desde caché.
 
-const CACHE_NAME = 'control-gastos-shell-v27';
+const CACHE_NAME = 'control-gastos-shell-v31';
 
 const APP_SHELL = [
   './',
@@ -27,6 +27,9 @@ const APP_SHELL = [
   './css/responsive.css',
   './css/overview.css',
   './css/movements.css',
+  './css/calendar.css',
+  './css/reports.css',
+  './css/periods.css',
   './css/auth.css',
   './css/loading.css',
   './js/app.js',
@@ -40,6 +43,7 @@ const APP_SHELL = [
   './js/core/storage.js',
   './js/core/default-units.js',
   './js/core/sync-summary.js',
+  './js/core/sign-out.js',
   './js/core/table-mapping.js',
   './js/core/table-backend.js',
   './js/core/migrate-to-tables.js',
@@ -53,6 +57,11 @@ const APP_SHELL = [
   './js/core/app-refresh.js',
   './js/data/seed.js',
   './js/components/action-menu.js',
+  './js/components/period-header.js',
+  './js/components/period-summary.js',
+  './js/components/budget-meter.js',
+  './js/components/period-quick.js',
+  './js/components/sign-out-action.js',
   './js/components/confirm-dialog.js',
   './js/components/empty-state.js',
   './js/components/modal.js',
@@ -118,6 +127,9 @@ const APP_SHELL = [
   './js/modules/stores/store.repository.js',
   './js/modules/stores/stores.module.js',
   './js/services/comparisonService.js',
+  './js/services/chartSummaryService.js',
+  './js/services/periodViewService.js',
+  './js/services/budgetPlanService.js',
   './js/services/unitService.js',
   './js/services/groceryListBuilderService.js',
   './js/services/groceryService.js',

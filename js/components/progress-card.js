@@ -1,9 +1,6 @@
 import { formatMoney, formatPercent } from '../core/currency.js';
 import { iconMarkup } from './icons.js';
-
-// Umbral puramente visual (a partir de qué % se colorea en advertencia antes de excederse) —
-// no cambia budgetProgress() ni ningún cálculo, solo cómo se pinta un valor ya calculado.
-const WARNING_THRESHOLD = 0.8;
+import { BUDGET_WARNING_THRESHOLD as WARNING_THRESHOLD } from '../services/budgetService.js';
 
 /** Tarjeta de progreso de presupuesto (rediseño "Minimal Finance"). `progress` es el objeto
  * ya calculado por services/budgetService.js#budgetProgress — este componente solo presenta,
