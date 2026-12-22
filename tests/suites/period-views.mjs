@@ -108,6 +108,46 @@ const { renderWeeklyModule } = await import('./js/modules/weekly/weekly.module.j
   eq('semana vacía: estado con acción', [Boolean(root.querySelector('.empty-state')), txt(root.querySelector('.empty-state .btn'))], [true, 'Registrar gasto']);
 }
 
+// ---- Selector de periodo compacto + alta rápida global (quick-add) ----
+const quickAdd = await import('./js/components/quick-add.js');
+{
+  const host = document.createElement('div'); document.body.appendChild(host);
+  const cleanup = renderWeeklyModule(host);
+  const root = host.firstElementChild;
+  eq('semana: sin botones de alta propios ni título duplicado', [root.querySelectorAll('[data-add-movement]').length, root.querySelectorAll('.dashboard-header__title, .pv-head__titles').length, root.querySelectorAll('details').length], [0, 0, 0]);
+  const toggle = root.querySelector('[data-period-toggle]');
+  const pickerHost = root.querySelector('[data-picker]');
+  eq('periodo: selector cerrado', [pickerHost.hidden, toggle.getAttribute('aria-expanded')], [true, 'false']);
+  toggle.click();
+  eq('periodo: la etiqueta abre el selector', [pickerHost.hidden, toggle.getAttribute('aria-expanded'), toggle.getAttribute('aria-controls') === pickerHost.id], [false, 'true', true]);
+  toggle.click();
+  eq('periodo: segundo clic lo cierra', pickerHost.hidden, true);
+
+  eq('quick-add: contexto de Semana', quickAdd.getQuickAddContext()?.root === root, true);
+  const weekDate = State.getSettings().selectedWeekDate;
+  quickAdd.openQuickAdd('expense');
+  const overlay = [...document.querySelectorAll('.modal-overlay')].pop();
+  eq('quick-add: hereda la fecha de la semana visible', overlay.querySelector('[name="date"]').value, periodEntryDate({ type: 'week', date: new Date(`${weekDate}T12:00:00`) }));
+  overlay.querySelector('.modal-close').click();
+  cleanup();
+  eq('quick-add: limpieza al salir de la vista', quickAdd.getQuickAddContext(), null);
+
+  const cleanup2 = renderWeeklyModule(host);
+  const stale = host.children[host.children.length - 1];
+  quickAdd.clearQuickAddContext(document.createElement('div'));
+  eq('quick-add: otra vista no borra el contexto ajeno', quickAdd.getQuickAddContext()?.root === stale, true);
+  host.remove();
+  quickAdd.pruneQuickAddContext();
+  eq('quick-add: route:change descarta la vista desmontada', quickAdd.getQuickAddContext(), null);
+  cleanup2();
+  let fallback = null;
+  quickAdd.openQuickAdd('income', (type) => { fallback = type; });
+  const incomeOverlay = [...document.querySelectorAll('.modal-overlay')].pop();
+  eq('quick-add: sin contexto usa hoy', incomeOverlay.querySelector('[name="date"]').value, periodEntryDate({ type: 'week', date: new Date() }));
+  incomeOverlay.querySelector('.modal-close').click();
+  eq('quick-add: fallback no se llama sin guardar', fallback, null);
+}
+
 // ---- Mes ----
 const { renderMonthlyModule } = await import('./js/modules/monthly/monthly.module.js');
 {

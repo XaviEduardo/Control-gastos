@@ -4,7 +4,9 @@ import { renderEmptyState } from '../../components/empty-state.js';
 import { escapeHtml } from '../../core/validators.js';
 import { renderStatCard } from '../../components/stat-card.js';
 import { renderMonthYearNav } from '../../components/month-year-nav.js';
+import { setHeaderControls, getHeaderControls } from '../../components/header-controls.js';
 import { formatMoney, kpiDelta } from '../../core/currency.js';
+import { spendingChanges } from '../../services/budgetPlanService.js';
 import { toISODate, parseFlexibleDate, formatDateShort } from '../../core/dates.js';
 import { renderCategoryChart, renderIncomeChart, renderTrendChart } from './reports-charts.js';
 import {
@@ -61,13 +63,18 @@ export function renderReportsModule(container) {
     heading.className = 'reports-head';
     heading.innerHTML = `<h2 class="reports-head__title">${PERIOD_LABELS[period.type]}</h2>
       <p class="reports-head__range">Del ${escapeHtml(formatDateShort(start))} al ${escapeHtml(formatDateShort(end))}</p>`;
-    root.append(live, heading, renderPeriodSelector());
+    const controls = renderPeriodSelector();
+    root.append(live, heading, controls);
+    // Tipo de periodo + mes/semana/año suben a la barra global cuando hay espacio (header-controls.js).
+    setHeaderControls(controls, { root });
     // La región aria-live persiste entre renders para que el lector anuncie el nuevo periodo.
     live.textContent = '';
     setTimeout(() => { live.textContent = `Reporte de ${PERIOD_LABELS[period.type].toLowerCase()}, del ${formatDateShort(start)} al ${formatDateShort(end)}`; }, 50);
 
     if (State.getCollection('incomes').length || State.getCollection('expenses').length) {
       root.appendChild(renderSummary(period));
+      const changes = spendingChanges(period);
+      if (changes) root.appendChild(renderSpendingChanges(period, changes));
       root.appendChild(sectionTitle('Gráficas', 'Ingresos y gastos del periodo y de los anteriores.'));
       const grid = document.createElement('div');
       grid.className = 'charts-grid';
@@ -95,6 +102,49 @@ export function renderReportsModule(container) {
       root.querySelector('#reportsPriceProduct')?.focus({ preventScroll: true });
     });
     root.appendChild(renderCheapestStores());
+  }
+
+  function renderSpendingChanges(period, { leading, hasHistory, changes }) {
+    const card = document.createElement('section');
+    card.className = 'card reports-changes';
+    const [from, to] = getPeriodRange(previousPeriod(period));
+    const comparison = `${formatDateShort(from)} – ${formatDateShort(to)}`;
+    card.innerHTML = `
+      <div>
+        <h3>Mayor gasto por categoría</h3>
+        <p class="reports-changes__lead">${escapeHtml(leading.category.name)} · ${formatMoney(leading.total)}</p>
+        <p class="overview-caption">${escapeHtml(leading.percentLabel)} de los gastos del periodo, incluidos los programados.</p>
+      </div>
+      <div class="reports-changes__detail">
+        <h3>Cambios por categoría</h3>
+        <p class="overview-caption">Comparación con ${escapeHtml(comparison)}</p>
+      </div>`;
+    const detail = card.querySelector('.reports-changes__detail');
+    if (!changes.length) {
+      const note = document.createElement('p');
+      note.textContent = hasHistory ? 'Los importes por categoría se mantuvieron iguales.' : 'El periodo anterior no tiene gastos para comparar.';
+      detail.appendChild(note);
+      return card;
+    }
+    function renderRows(rows) {
+      const list = document.createElement('ul');
+      list.innerHTML = rows.map(({ category, previous, total, difference }) => `
+        <li>
+          <span>${escapeHtml(category.name)}
+            <small>De ${formatMoney(previous)} a ${formatMoney(total)}</small>
+          </span>
+          <strong>${formatMoney(Math.abs(difference))} ${difference > 0 ? 'más' : 'menos'}</strong>
+        </li>`).join('');
+      return list;
+    }
+    detail.appendChild(renderRows(changes.slice(0, 3)));
+    if (changes.length > 3) {
+      const more = document.createElement('details');
+      more.innerHTML = `<summary>Otros cambios (${changes.length - 3})</summary>`;
+      more.appendChild(renderRows(changes.slice(3)));
+      detail.appendChild(more);
+    }
+    return card;
   }
 
   function sectionTitle(title, caption) {
@@ -125,7 +175,7 @@ export function renderReportsModule(container) {
         periodType = type;
         persist();
         render();
-        root.querySelector('.overview-filters__toggle [aria-pressed="true"]').focus({ preventScroll: true });
+        getHeaderControls()?.querySelector('.overview-filters__toggle [aria-pressed="true"]')?.focus({ preventScroll: true });
       });
       toggle.appendChild(btn);
     });

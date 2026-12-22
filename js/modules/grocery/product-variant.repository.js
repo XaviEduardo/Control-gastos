@@ -31,6 +31,8 @@ function build(data) {
   return {
     id: generateId(),
     productId: data.productId,
+    // Texto para conservar ceros iniciales. Se sincroniza en product_variants.extra.
+    ...(data.barcode ? { barcode: String(data.barcode) } : {}),
     brand: (data.brand || '').trim(),
     name: (data.name || '').trim(),
     presentationAmount: data.presentationAmount !== undefined && data.presentationAmount !== '' ? Number(data.presentationAmount) : null,

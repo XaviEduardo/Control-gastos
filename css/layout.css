@@ -178,7 +178,10 @@
   border-bottom: 1px solid var(--color-border);
   position: sticky;
   top: 0;
-  z-index: 5;
+  /* Escala de css/variables.css: sobre el contenido (incluidas las barras sticky de Mandado,
+     z 4/6, y los menús de fila, z 20) para que sus desplegables nunca queden debajo; bajo el
+     menú móvil (39/40), modales (50) y avisos (60). */
+  z-index: var(--z-header);
 }
 
 .app-header__title { font-size: var(--font-size-xl); font-weight: 700; }
@@ -282,3 +285,126 @@
 /* Estado de sincronización siempre visible (js/core/sync-summary.js): el color avisa si hay cambios sin subir. */
 .app-header__saved[data-sync-tone="pending"] { color: var(--color-warning); font-weight: var(--font-weight-medium); }
 .app-header__saved[data-sync-tone="problem"] { color: var(--color-danger); font-weight: var(--font-weight-medium); }
+
+/* ===== Controles de la pestaña en la barra global (js/components/header-controls.js) =====
+   Periodo y filtros de cada vista suben aquí en ancho grande, en UNA fila entre el título y
+   "+ Ingreso"/"+ Gasto". Si no caben (o <1024px) el script los deja en la página. El título
+   nunca se parte: se recorta con puntos suspensivos. Los desplegables (selector de fecha,
+   mes/año, panel de filtros) flotan bajo la barra en vez de crecerla. */
+.app-header__title { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.app-header__actions { flex: none; }
+/* El slot ocupa todo el alto de la barra y es el ÚNICO bloque contenedor de los desplegables
+   (ningún hijo lleva position): así todos caen a la misma distancia bajo la barra.
+   header-controls.js fija su posición horizontal (--hc-popover-left) bajo su botón. */
+.app-header__controls {
+  position: relative;
+  align-self: stretch;
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  margin-inline: var(--space-sm);
+}
+.app-header__controls[hidden] { display: none; }
+.app-header__controls .card {
+  margin-block: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+/* Margen automático = centrado en el espacio libre; si el contenido desborda, desborda solo a
+   la derecha y header-controls.js lo detecta (scrollWidth) para devolverlo a la página.
+   (.app-header delante: gana a utilidades como .mb-md.) */
+.app-header .app-header__controls > * { flex: none; margin: 0 auto; }
+.app-header__controls .period-nav { flex-wrap: nowrap; gap: var(--space-xs); }
+.app-header__controls .period-nav__label { white-space: nowrap; }
+
+/* Desplegable común bajo la barra: 1px del borde de la barra + 6px de aire. Fondo opaco
+   elevado (se distingue del contenido también en oscuro). Su apilamiento lo da la barra
+   (z-index: var(--z-header)); aquí basta con quedar sobre los hermanos de la barra.
+   :not([hidden]) además de :not(.hidden): el selector de Semana/Mes se oculta con el atributo. */
+.app-header__controls .period-nav__jump:not(.hidden):not([hidden]),
+.app-header__controls .movements-filters__panel {
+  position: absolute;
+  top: calc(100% + 7px);
+  left: var(--hc-popover-left, 0);
+  z-index: 1;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--space-sm);
+  margin: 0;
+  padding: var(--space-sm) var(--space-md);
+  background: var(--color-surface-elevated);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  white-space: nowrap;
+}
+
+/* Semana / Mes: ‹ [Semana 52 · 21/12 – 27/12 ▾] › Hoy */
+.app-header__controls .pv-head { flex-direction: row; align-items: center; }
+.app-header__controls .pv-period { width: auto; max-width: none; }
+.app-header__controls .pv-period__label { flex: none; white-space: nowrap; }
+.app-header__controls .pv-period__status { flex-wrap: nowrap; }
+
+/* Presupuesto: Seguimiento / Planificar */
+.app-header__controls .pv-switch.filter-switch { width: auto; max-width: none; flex-wrap: nowrap; }
+.app-header__controls .pv-switch .filter-switch__button { padding-inline: 12px; }
+
+/* Calendario: ‹ Mes Año › + Hoy */
+.app-header__controls .calendar-head { align-items: center; gap: var(--space-xs); }
+
+/* Reportes: Semana/Mes/Año + periodo concreto */
+.app-header__controls .overview-filters { display: flex; align-items: center; gap: var(--space-sm); }
+.app-header__controls .overview-filters__toggle { display: inline-flex; flex-wrap: nowrap; }
+.app-header__controls .overview-filters__toggle button { padding-inline: 12px; }
+.app-header__controls .overview-filters label { margin: 0; white-space: nowrap; }
+.app-header__controls .overview-filters input[type="number"] { width: 6.5em; }
+
+/* Movimientos: Semana/Mes/Año · ‹ Diciembre 2026 › Hoy · Filtros (n) */
+.app-header__controls .movements-toolbar { flex-direction: row; align-items: center; gap: var(--space-sm); }
+.app-header__controls .movements-period { flex-wrap: nowrap; }
+.app-header__controls .movements-period__types .filter-switch__button { min-width: 0; padding-inline: 10px; }
+.app-header__controls .movements-period__today { padding-inline: 12px; }
+.app-header__controls .movements-period__label { min-width: 0; white-space: nowrap; }
+.app-header__controls .movements-filters { display: block; }
+.app-header__controls .movements-filters__panel {
+  width: min(22rem, calc(100vw - 2 * var(--space-sm)));
+  flex-direction: column;
+  align-items: stretch;
+  white-space: normal;
+}
+.app-header__controls .movements-more[aria-expanded="false"] + .movements-filters__panel { display: none; }
+.app-header__controls .movements-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--control-height);
+  padding: 0 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+}
+.app-header__controls .movements-more:hover,
+.app-header__controls .movements-more[aria-expanded="true"] { background: var(--color-surface-secondary); }
+.app-header__controls .movements-more__page { display: none; }
+.app-header__controls .movements-more__header { display: inline-flex; align-items: center; gap: 6px; }
+.movements-more__header, .movements-more__count[hidden] { display: none; }
+.movements-more__count {
+  min-width: 1.4em;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  line-height: 1.6;
+  text-align: center;
+}

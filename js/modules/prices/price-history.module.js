@@ -6,7 +6,7 @@ import PriceRepository from './price.repository.js';
 import { renderProductPicker, branchLabel, historyPath } from '../price-comparison/comparison-format.js';
 import { formatVariantLabel } from '../grocery/variant-format.js';
 import { unitLabel } from '../grocery/units.js';
-import { matchesPresentation, comparablePrice, formatNormalizedPrice, newestPrices, priceSeries } from '../../services/priceService.js';
+import { matchesPresentation, comparablePrice, formatNormalizedPrice, newestPrices, priceSeries, priceOpportunity } from '../../services/priceService.js';
 import { renderEmptyState } from '../../components/empty-state.js';
 import { createActionMenu, ensureActionMenuOutsideClick } from '../../components/action-menu.js';
 import { confirmDialog } from '../../components/confirm-dialog.js';
@@ -76,7 +76,7 @@ export function renderPriceHistoryModule(container) {
     const stores = StoreRepository.list({ includeInactive: false });
     const header = document.createElement('div');
     header.className = 'ph-heading';
-    header.innerHTML = `<h2 class="dashboard-header__title">Historial de precios</h2>
+    header.innerHTML = `<h2 class="dashboard-header__title visually-hidden">Historial de precios</h2>
       ${stores.length ? '<button class="btn btn--primary" type="button" data-register>+ Registrar precio</button>' : '<a class="btn btn--primary" href="#/mandado/tiendas">Configurar tiendas</a>'}`;
     header.querySelector('[data-register]')?.addEventListener('click', () => capture());
     root.appendChild(header);
@@ -155,13 +155,15 @@ export function renderPriceHistoryModule(container) {
         root.appendChild(units);
         if (focus?.includes('data-dimension')) units.querySelector(focus)?.focus({ preventScroll: true });
       }
-      renderSummary(group);
+      renderSummary(group, stores);
     }
     renderRecords(filtered);
   }
 
-  function renderSummary(group) {
-    const { current, unit, change, min, average, max } = group;
+  function renderSummary(group, storesForComparison) {
+    const { current, previous, unit, change, min, average, max } = group;
+    const opportunity = priceOpportunity(group, new Set(storesForComparison.map(store => store.id)));
+    const variant = VariantRepository.getById(current.row.productVariantId);
     const stats = document.createElement('section');
     stats.className = 'card ph-stats';
     const delta = change === null ? '' : change === 0 ? 'Sin cambio' :
@@ -169,10 +171,21 @@ export function renderPriceHistoryModule(container) {
     stats.innerHTML = `<div class="ph-current">
       <span>Último precio por ${escapeHtml(unit)}</span><strong>${formatMoney(current.amount)}</strong>
       <small>${escapeHtml(storeLabel(current.branch))} · ${escapeHtml(formatDateShort(current.row.date))}</small>
-      ${delta ? `<small class="ph-delta">${escapeHtml(delta)} frente al anterior de la misma sucursal y presentación</small>` : ''}
+      ${variant && !view.variantId ? `<small>${escapeHtml(formatVariantLabel(variant))}</small>` : ''}
+      ${delta ? `<small class="ph-delta" data-trend="${change > 0 ? 'up' : change < 0 ? 'down' : 'flat'}">${escapeHtml(delta)} · Antes ${formatMoney(previous.amount)} el ${escapeHtml(formatDateShort(previous.row.date))} en la misma sucursal y presentación</small>` : ''}
       </div>
       <dl>${[['Mínimo', min], ['Promedio', average], ['Máximo', max]].map(([label, value]) =>
         `<div><dt>${label}</dt><dd>${formatMoney(value)}</dd></div>`).join('')}</dl>`;
+    if (opportunity && variant?.status === 'active') {
+      const { best, savings } = opportunity;
+      const deal = document.createElement('a');
+      deal.className = 'ph-deal';
+      deal.href = '#/mandado/comparar?variant=' + encodeURIComponent(variant.id);
+      deal.innerHTML = `<strong>${formatMoney(savings)} menos por ${escapeHtml(unit)} en ${escapeHtml(storeLabel(best.branch))}</strong>
+        <small>Misma presentación · ${formatMoney(best.amount)}/${escapeHtml(unit)} el ${escapeHtml(formatDateShort(best.row.date))}</small>
+        <span>Comparar esta presentación →</span>`;
+      stats.appendChild(deal);
+    }
     root.appendChild(stats);
     const grid = document.createElement('div');
     grid.className = 'ph-insights';

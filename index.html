@@ -75,9 +75,11 @@
     <div class="app-main">
       <header class="app-header">
         <h1 class="app-header__title" id="pageTitle">Inicio</h1>
+        <div class="app-header__controls" id="headerControls" role="group" aria-label="Controles de la pantalla" hidden></div>
         <div class="app-header__actions">
           <span class="app-header__saved" id="lastSavedLabel"></span>
-          <button class="btn btn--primary app-header__add" type="button" data-quick-add disabled>+ Gasto</button>
+          <button class="btn btn--secondary app-header__add app-header__add--income" type="button" data-quick-add="income" aria-label="Registrar ingreso" disabled>+ Ingreso</button>
+          <button class="btn btn--primary app-header__add" type="button" data-quick-add="expense" aria-label="Registrar gasto" disabled>+ Gasto</button>
         </div>
       </header>
       <main class="app-content" id="appContent" tabindex="-1"></main>

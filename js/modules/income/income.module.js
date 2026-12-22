@@ -1,4 +1,5 @@
 import IncomeRepository from './income.repository.js';
+import { on } from '../../core/events.js';
 import { createCategoryRepository } from '../shared/category-repository.js';
 import { renderTable } from '../../components/table.js';
 import { createActionMenu, ensureActionMenuOutsideClick } from '../../components/action-menu.js';
@@ -44,13 +45,11 @@ export function renderIncomeModule(container) {
   }
 
   function renderHeader() {
-    const wrap = document.createElement('div');
-    wrap.className = 'dashboard-header mb-md';
-    wrap.innerHTML = `
-      <div class="dashboard-header__eyebrow">Finanzas</div>
-      <h2 class="dashboard-header__title">Ingresos</h2>
-    `;
-    return wrap;
+    // El título visible es #pageTitle (barra global); aquí queda solo para lectores de pantalla.
+    const heading = document.createElement('h2');
+    heading.className = 'dashboard-header__title visually-hidden';
+    heading.textContent = 'Ingresos';
+    return heading;
   }
 
   function renderSummary() {
@@ -393,4 +392,5 @@ export function renderIncomeModule(container) {
   }
 
   render();
+  return on('income:quick-added', render);
 }

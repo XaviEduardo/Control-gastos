@@ -28,6 +28,22 @@
 .ph-current > span { font-size: var(--font-size-sm); font-weight: 600; color: var(--color-text-secondary); }
 .ph-current > strong { font-size: clamp(1.75rem, 4vw, 2.2rem); letter-spacing: -.035em; line-height: 1.2; }
 .ph-current .ph-delta { font-weight: 600; color: var(--color-primary); margin-top: 3px; }
+.ph-current [data-trend="up"] { color: var(--color-danger); }
+.ph-current [data-trend="down"] { color: var(--color-success); }
+.ph-deal {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 4px;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-inline-start: 4px solid var(--color-success);
+  border-radius: var(--radius-md);
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+  text-decoration: none;
+}
+.ph-deal span { color: var(--color-primary); font-weight: 600; }
+.ph-deal:hover span { text-decoration: underline; }
 .ph-stats dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 0; border-top: 1px solid var(--color-border); padding-top: 12px; }
 .ph-stats dd { margin: 4px 0 0; font-weight: 700; }
 .ph-stats dt { font-size: var(--font-size-xs); }
@@ -69,3 +85,14 @@
   .price-entry .form-row input { padding-inline: 8px; }
   .price-entry-actions .btn--primary { flex: 1; }
 }
+
+.catalog-code-row {
+  display: flex;
+  gap: var(--space-sm);
+  align-items: center;
+}
+.catalog-code-row > input { flex: 1; min-width: 0; }
+.catalog-code-row--search { margin-bottom: var(--space-sm); max-width: 36rem; }
+.catalog-code-row--search .catalog-search { margin: 0; }
+.catalog-code-feedback { font-size: var(--font-size-sm); color: var(--color-danger); }
+.catalog-code-feedback:empty { display: none; }

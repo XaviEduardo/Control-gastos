@@ -37,7 +37,7 @@ function formatQty(q) {
 /**
  * @param {object} handlers { onToggle(item, checked), onOpen(item) }
  */
-export function renderItemRow(item, list, { onToggle, onOpen }) {
+export function renderItemRow(item, list, { onToggle, onOpen, onRemove }) {
   const { name, detail } = describeItem(item);
   const closed = list.status === 'closed';
   const isReal = hasValue(item.actualPrice);
@@ -77,5 +77,55 @@ export function renderItemRow(item, list, { onToggle, onOpen }) {
     : '<span class="shop-row__caption">+ Precio</span>';
 
   row.append(check, body, price);
+  if (!closed && onRemove) {
+    attachSwipe(row, item.purchased, direction => {
+      if (direction === 'remove') onRemove(item.id);
+      else onToggle(item, !item.purchased, true);
+    });
+  }
   return row;
+}
+
+// La casilla y el editor siguen disponibles con teclado y ratón. El gesto solo se
+// confirma al soltar, de modo que volver al centro permite cancelarlo.
+function attachSwipe(row, purchased, commit) {
+  let start = null;
+  let horizontal = false;
+  const threshold = 76;
+  function reset() {
+    start = null;
+    horizontal = false;
+    row.removeAttribute('data-swipe');
+    row.removeAttribute('data-ready');
+    row.style.removeProperty('--swipe-offset');
+  }
+  row.addEventListener('pointerdown', event => {
+    if (!event.isPrimary || event.pointerType !== 'touch' || event.target.closest('input, label')) return;
+    start = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  });
+  row.addEventListener('pointermove', event => {
+    if (event.pointerId !== start?.id) return;
+    const dx = event.clientX - start.x;
+    const dy = Math.abs(event.clientY - start.y);
+    if (!horizontal) {
+      if (Math.max(Math.abs(dx), dy) < 12) return;
+      if (Math.abs(dx) < dy * 1.6) { reset(); return; }
+      horizontal = true;
+      row.setPointerCapture(event.pointerId);
+    }
+    row.dataset.swipe = dx < 0 ? 'Quitar' : purchased ? 'Pendiente' : 'Al carrito';
+    row.dataset.ready = String(Math.abs(dx) >= threshold);
+    row.style.setProperty('--swipe-offset', Math.max(-96, Math.min(96, dx)) + 'px');
+  });
+  row.addEventListener('pointerup', event => {
+    if (event.pointerId !== start?.id) return;
+    const dx = event.clientX - start.x;
+    const ready = horizontal && Math.abs(dx) >= threshold && Math.abs(dx) > Math.abs(event.clientY - start.y) * 1.6;
+    reset();
+    if (ready) commit(dx < 0 ? 'remove' : 'toggle');
+  });
+  row.addEventListener('pointercancel', reset);
+  row.addEventListener('lostpointercapture', event => {
+    if (event.target === row) reset();
+  });
 }

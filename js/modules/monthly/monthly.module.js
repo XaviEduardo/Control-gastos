@@ -11,7 +11,9 @@ import { renderEmptyState } from '../../components/empty-state.js';
 import { iconMarkup } from '../../components/icons.js';
 import { showToast } from '../../components/toast.js';
 import { openMovementForm } from '../shared/movement-form.js';
-import { renderLeftToSpend, renderQuickActions } from '../../components/period-quick.js';
+import { renderLeftToSpend } from '../../components/period-quick.js';
+import { setQuickAddContext, clearQuickAddContext } from '../../components/quick-add.js';
+import { setHeaderControls, clearHeaderControls } from '../../components/header-controls.js';
 import { formatMoney, kpiDelta } from '../../core/currency.js';
 import { MONTH_NAMES, toISODate, formatDateShort } from '../../core/dates.js';
 import { budgetProgress } from '../../services/budgetService.js';
@@ -43,7 +45,6 @@ export function renderMonthlyModule(container) {
   }
 
   const header = createPeriodHeader({
-    title: 'Resumen mensual',
     prevLabel: 'Mes anterior',
     nextLabel: 'Mes siguiente',
     pickerSummary: 'Elegir otro mes o año',
@@ -55,6 +56,8 @@ export function renderMonthlyModule(container) {
   const content = document.createElement('div');
   content.className = 'pv-content';
   root.append(header.element, content);
+  // "+ Gasto"/"+ Ingreso" de la barra global registran con la fecha del mes visible.
+  setQuickAddContext({ root, defaultDate: () => periodEntryDate({ type: 'month', date: new Date(year, month, 1) }), onSaved: () => render() });
 
   function render(focusKey) {
     const period = { type: 'month', date: new Date(year, month, 1) };
@@ -103,7 +106,7 @@ export function renderMonthlyModule(container) {
     cols.className = 'pv-cols';
     cols.append(main, aside);
 
-    content.replaceChildren(...[renderQuickActions(() => render(), period), renderLeftToSpend(leftToSpend(period), 'este mes'), summary, budgets.firstElementChild ? budgets : null, cols].filter(Boolean));
+    content.replaceChildren(...[renderLeftToSpend(leftToSpend(period), 'este mes'), summary, budgets.firstElementChild ? budgets : null, cols].filter(Boolean));
     if (focusKey) {
       const target = [...content.querySelectorAll('[data-key]')].find(el => el.dataset.key === focusKey);
       (target || content.querySelector('[data-payment-filter][aria-pressed="true"]'))?.focus({ preventScroll: true });
@@ -237,4 +240,7 @@ export function renderMonthlyModule(container) {
   }
 
   render();
+  // El selector de periodo sube a la barra global cuando hay espacio (header-controls.js).
+  setHeaderControls(header.element, { root });
+  return () => { clearQuickAddContext(root); clearHeaderControls(root); };
 }

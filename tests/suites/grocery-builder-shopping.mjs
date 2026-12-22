@@ -61,7 +61,7 @@ eq('bad ids',setListItemQuantity('nope','v1',1),null);
 // progress
 updateListItem(it.id,{purchased:true,actualPrice:30});
 let p=shoppingProgress(ensureOpenList());
-eq('progress',p,{pending:1,purchased:1,total:2,estimatedTotal:101,realTotal:90,budget:null});
+eq('progress',p,{pending:1,purchased:1,total:2,estimatedTotal:101,unpriced:0,realTotal:90,cartTotal:90,cartUnpriced:0,cartMissingPrices:0,budget:null});
 // remove/undo
 const snap=removeListItem(it2.id);
 eq('removed2',GroceryListItemRepository.forList(L.id).length,1);
@@ -71,6 +71,8 @@ eq('restored once',GroceryListItemRepository.forList(L.id).map(i=>i.id).sort(),[
 eq('needsCategory',finishShopping(L.id),{ok:false,needsCategory:true});
 eq('still open',ensureOpenList().id,L.id);
 State.setSettings({mandadoCategoryId:'e1'});
+updateListItem(it2.id,{actualPrice:75});
+eq('precio pendiente no suma al carrito',shoppingProgress(L).cartTotal,90);
 let r=finishShopping(L.id);
 eq('finish',[r.ok,r.created,r.expense.amount,r.expense.categoryId,r.expense.date],[true,true,90,'e1','2026-12-17']);
 eq('closed+linked',[State.getCollection('groceryLists')[0].status,State.getCollection('groceryLists')[0].linkedExpenseId],['closed',r.expense.id]);
@@ -85,7 +87,9 @@ const L2=ensureOpenList({today:new Date(2026,11,18)});
 eq('new list after close',[L2.id!==L.id,L2.name],[true,'Mandado 18 dic']);
 setListItemQuantity(L2.id,'v1',2);
 const i3=GroceryListItemRepository.forList(L2.id)[0];
+eq('sin marcar pide ticket vacío',finishShopping(L2.id).suggestedAmount,0);
 updateListItem(i3.id,{purchased:true});
+eq('carrito con estimación',[shoppingProgress(L2).cartTotal,shoppingProgress(L2).cartMissingPrices],[56,1]);
 r=finishShopping(L2.id);
 eq('needsAmount',[r.needsAmount,r.suggestedAmount],[true,56]);
 r=finishShopping(L2.id,{amount:'60'});
@@ -108,6 +112,8 @@ eq('no closed', repeatLastList('x').source?.id, L2.id);
 {
   const v1Item=GroceryListItemRepository.forList(L3.id).find(i=>i.productVariantId==='v1');
   updateListItem(v1Item.id,{purchased:true,actualPrice:30});
+  updateListItem(legacy.id,{purchased:true,estimatedPrice:null});
+  eq('ticket parcial no propone pagar un subtotal',[shoppingProgress(L3).cartUnpriced,finishShopping(L3.id).suggestedAmount],[1,0]);
   updateListItem(legacy.id,{purchased:true,estimatedPrice:5});
   const before=State.getCollection('expenses').length;
   const rp=finishShopping(L3.id);

@@ -45,13 +45,11 @@ export function renderExpenseModule(container) {
   }
 
   function renderHeader() {
-    const wrap = document.createElement('div');
-    wrap.className = 'dashboard-header mb-md';
-    wrap.innerHTML = `
-      <div class="dashboard-header__eyebrow">Finanzas</div>
-      <h2 class="dashboard-header__title">Gastos</h2>
-    `;
-    return wrap;
+    // El título visible es #pageTitle (barra global); aquí queda solo para lectores de pantalla.
+    const heading = document.createElement('h2');
+    heading.className = 'dashboard-header__title visually-hidden';
+    heading.textContent = 'Gastos';
+    return heading;
   }
 
   function renderSummary() {

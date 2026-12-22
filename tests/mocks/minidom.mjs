@@ -23,6 +23,8 @@ class El {
   prepend(c) { c._detach(); c.parentElement = this; this.children.unshift(c); }
   replaceChildren(...cs) { this.children = []; cs.forEach((c) => this.appendChild(c)); }
   remove() { this._detach(); }
+  before(n) { const p = this.parentElement; if (!p) return; n._detach(); p.children.splice(p.children.indexOf(this), 0, n); n.parentElement = p; }
+  after(n) { const p = this.parentElement; if (!p) return; n._detach(); p.children.splice(p.children.indexOf(this) + 1, 0, n); n.parentElement = p; }
   replaceWith(n) { const p = this.parentElement; if (!p) return; n._detach(); const i = p.children.indexOf(this); p.children[i] = n; n.parentElement = p; this.parentElement = null; }
   get isConnected() { let n = this; while (n.parentElement) n = n.parentElement; return n === globalThis.document.body; }
   contains(n) { while (n) { if (n === this) return true; n = n.parentElement; } return false; }

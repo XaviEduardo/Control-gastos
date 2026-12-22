@@ -2,6 +2,7 @@
 import State from '../../core/state.js';
 import { renderStatCard } from '../../components/stat-card.js';
 import { renderMonthYearNav } from '../../components/month-year-nav.js';
+import { setHeaderControls } from '../../components/header-controls.js';
 import { iconMarkup } from '../../components/icons.js';
 import { renderProgressCard } from '../../components/progress-card.js';
 import { formatMoney, kpiDelta } from '../../core/currency.js';
@@ -10,6 +11,7 @@ import { escapeHtml } from '../../core/validators.js';
 import {
   totalIncome, totalExpenses, balance, mandadoTotal, previousPeriod, getPeriodRange,
 } from '../../services/financeService.js';
+import { monthOutlook } from '../../services/budgetPlanService.js';
 import { budgetProgress } from '../../services/budgetService.js';
 import { ensureOpenList, shoppingProgress } from '../../services/groceryListBuilderService.js';
 import { upcomingUnpaidExpenses, DEFAULT_REMINDERS_DAYS_AHEAD } from '../../services/remindersService.js';
@@ -56,6 +58,19 @@ function renderBalance(period, hasMovements, onSaved) {
     }),
   );
   card.appendChild(breakdown);
+  const outlook = monthOutlook(period);
+  if (outlook) {
+    const action = document.createElement('a');
+    action.className = 'overview-advice';
+    action.href = '#/presupuesto';
+    const message = outlook.margin === null ? 'Define tu límite mensual'
+      : outlook.margin < 0 ? `Superas el límite por ${formatMoney(-outlook.margin)}`
+      : outlook.atLimit < 0 ? 'Tu límite de gastos supera tus ingresos'
+      : outlook.daily !== null ? `Margen del presupuesto · ${formatMoney(outlook.daily)} al día`
+      : 'Alcanzaste tu límite mensual';
+    action.innerHTML = `<span>${escapeHtml(message)}</span>${iconMarkup('chevron-right', { size: 18 })}`;
+    card.appendChild(action);
+  }
   return card;
 }
 
@@ -82,14 +97,14 @@ function renderWeek() {
 
 function renderShopping() {
   const list = ensureOpenList({ preferId: State.getSettings().selectedGroceryListId, create: false });
-  const { total, pending, estimatedTotal } = shoppingProgress(list);
+  const { total, pending, estimatedTotal, unpriced } = shoppingProgress(list);
   const link = document.createElement('a');
   link.className = 'card overview-shopping';
   link.href = total ? '#/mandado/lista' : '#/mandado/armar';
   const status = pending === 1 ? '1 producto pendiente' : `${pending} productos pendientes`;
   const label = total ? pending ? status : 'Terminar compra' : 'Agregar productos';
   const detail = total
-    ? [list.name, estimatedTotal > 0 ? `Total estimado ${formatMoney(estimatedTotal)}` : ''].filter(Boolean).join(' · ')
+    ? [list.name, unpriced ? `${unpriced} sin precio` : estimatedTotal > 0 ? `Total estimado ${formatMoney(estimatedTotal)}` : ''].filter(Boolean).join(' · ')
     : 'Elige productos para tu lista';
   link.innerHTML = `
     <span class="kpi-card__icon">${iconMarkup('cart')}</span>
@@ -218,14 +233,15 @@ export function renderDashboardModule(container) {
     const header = document.createElement('div');
     header.className = 'overview-header';
     header.innerHTML = '<h2 class="section-title">Resumen mensual</h2>';
-    header.appendChild(renderMonthYearNav({
+    const monthNav = renderMonthYearNav({
       month, year, onChange: (m, y) => {
         month = m;
         year = y;
         State.setSettings({ selectedMonth: month, selectedYear: year });
         render();
       },
-    }));
+    });
+    header.appendChild(monthNav);
     const main = document.createElement('div');
     main.className = 'overview-pair';
     const current = document.createElement('div');
@@ -238,6 +254,8 @@ export function renderDashboardModule(container) {
     const budgets = renderBudgets(period);
     if (budgets.childElementCount) upcoming.appendChild(budgets);
     root.append(header, main);
+    // El mes del resumen sube a la barra global cuando hay espacio (header-controls.js).
+    setHeaderControls(monthNav, { root });
     if (upcoming.childElementCount) root.appendChild(upcoming);
     if (!hasMovements) return;
     const heading = document.createElement('div');

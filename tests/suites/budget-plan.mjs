@@ -3,7 +3,7 @@
 import './minidom.mjs';
 import State from './js/core/state.js';
 import {
-  roundSuggestion, planIncome, suggestFromHistory, splitByPercent, percentTotal, planTotals,
+  spendingChanges, simulatePurchase, monthOutlook, roundSuggestion, planIncome, suggestFromHistory, splitByPercent, percentTotal, planTotals,
   budgetEditorRows, remainingMessage, leftToSpend, groceryBudgetCheck,
 } from './js/services/budgetPlanService.js';
 import { recurrenceSummary } from './js/services/recurrenceService.js';
@@ -37,6 +37,32 @@ State.reset({
 });
 const dec = { type: 'month', date: new Date(2026, 11, 1) };
 
+const nov = { type: 'month', date: new Date(2026, 10, 1) };
+eq('proyección sin duplicar presupuestos', monthOutlook(nov, new Date(2026, 10, 28)),
+  { balance: 8088, atLimit: 7000, margin: 1088, daily: 362.66 });
+eq('no proyecta meses cerrados', monthOutlook(nov, dec.date), null);
+eq('no usa ingresos pasados como saldo', monthOutlook(dec, new Date(2026, 11, 31)),
+  { balance: null, atLimit: null, margin: 2800, daily: 2800 });
+const insight = spendingChanges(nov);
+eq('categoría principal y participación', [insight.leading.category.id, insight.leading.percentLabel], ['c2', '84%']);
+eq('diferencias por categoría y nuevas', insight.changes.map(row => [row.category.id, row.difference]), [['c2', 312], ['c3', 300]]);
+eq('incluye gastos que dejaron de aparecer', spendingChanges(dec).changes.map(row => row.difference), [-1412, -300]);
+eq('sin base de comparación no inventa variaciones', spendingChanges({ type: 'month', date: new Date(2026, 8, 1) }).changes, []);
+eq('sin gastos no hay principal', spendingChanges({ type: 'year', date: new Date(2025, 0, 1) }), null);
+const snapshot = JSON.stringify(State.getState());
+const outlook = monthOutlook(nov, new Date(2026, 10, 28));
+const limits = [
+  { budget: { scope: 'category', categoryId: 'c2' }, progress: { remaining: 80 } },
+  { budget: { scope: 'grocery' }, progress: { remaining: 90 } },
+  { budget: { scope: 'weekly' }, progress: { remaining: 15 } },
+];
+eq('simulación aplica una vez al saldo y compara cada límite mensual por separado', simulatePurchase(outlook, '90.00', limits, 'c2'),
+  { balance: 7998, limits: [{ label: 'Límite mensual', remaining: 998 }, { label: 'Límite de la categoría', remaining: -10 }, { label: 'Límite de mandado', remaining: 0 }] });
+eq('simulación ignora categorías ajenas', simulatePurchase(outlook, 1100.01, limits, 'c1'),
+  { balance: 6987.99, limits: [{ label: 'Límite mensual', remaining: -12.01 }] });
+eq('simulación sin saldo ni límites', simulatePurchase({ balance: null, margin: null }, 100, [], ''), { balance: null, limits: [] });
+eq('simulación rechaza montos inválidos', [-1, 0, '', 'x', Infinity, 0.001].every(value => !simulatePurchase(outlook, value, [], '')), true);
+eq('simulación no registra compras', JSON.stringify(State.getState()), snapshot);
 eq('redondeo a 10', [roundSuggestion(1304), roundSuggestion(4), roundSuggestion(5), roundSuggestion(-3), roundSuggestion('x')], [1300, 0, 10, 0, 0]);
 // Dic sin ingresos -> usa el mes anterior (nov = 10000)
 eq('ingreso de planeación: mes anterior', planIncome(dec), { amount: 10000, source: 'previous' });
@@ -116,6 +142,18 @@ const { renderBudgetModule } = await import('./js/modules/budget/budget.module.j
   eq('editor: vacío quita el presupuesto', State.getCollection('budgets').some((b) => b.categoryId === 'c3'), false);
   eq('editor: inputmode decimal', inputs.every((i) => i.getAttribute('inputmode') === 'decimal'), true);
   eq('editor: acciones rápidas', root.querySelectorAll('.pv-plan__tools .btn').length, 3);
+}
+{
+  const host = document.createElement('div'); document.body.appendChild(host);
+  // Mes futuro para comprobar el simulador independientemente de la fecha de ejecución.
+  State.setSettings({ selectedYear: new Date().getFullYear() + 1 });
+  renderBudgetModule(host);
+  const root = host.firstElementChild;
+  const input = root.querySelector('.pv-simulator input');
+  input.value = '3010';
+  input.dispatchEvent({ type: 'input' });
+  eq('simulación avisa del exceso al teclear', txt(root.querySelector('.pv-simulator__alert')), 'Excedido por $10.00');
+  State.setSettings({ selectedYear: 2026 });
 }
 // Formulario rápido de ingreso: monto primero, chips de frecuentes, cambio de tipo y frase de repetición
 {

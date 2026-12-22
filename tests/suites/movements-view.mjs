@@ -66,6 +66,8 @@ const cleanup = renderMovementsModule(host);
 const root = host.firstElementChild;
 const ids = () => root.querySelectorAll('.movements-row').map((r) => r.dataset.key.split(':')[1]);
 eq('periodo actual etiquetado', Boolean(txt(root.querySelector('[data-period-label]'))), true);
+const quickAdd = await import('./js/components/quick-add.js');
+eq('alta rápida solo en la barra global', [root.querySelectorAll('[data-add-movement]').length, quickAdd.getQuickAddContext()?.root === root], [0, true]);
 // Navega a diciembre 2026 de forma determinista.
 const nowMonth = new Date();
 const monthsBack = (nowMonth.getFullYear() - 2026) * 12 + (nowMonth.getMonth() - 11);
@@ -137,6 +139,7 @@ State.setCollection('expenses', [...State.getCollection('expenses'), { id: 'x', 
 const search2 = root.querySelector('[data-search]'); search2.value = 'img'; search2.dispatchEvent({ type: 'input' });
 eq('descripción escapada', txt(root.querySelector('.movement-row__title')), '&lt;img src=x&gt;');
 cleanup();
+eq('cleanup libera el contexto de alta', quickAdd.getQuickAddContext(), null);
 for (const [query, label] of [['week=2026-12-16', '14 – 20 dic 2026'], ['month=2026-11-01', 'Noviembre 2026']]) {
   location.hash = '#/movimientos?' + query;
   const linkedHost = document.createElement('div');

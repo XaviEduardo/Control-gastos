@@ -3,6 +3,7 @@ import './minidom.mjs';
 import { renderGroceryProductsModule } from './js/modules/grocery/products.module.js';
 import State from './js/core/state.js';
 import { renderGroceryListModule } from './js/modules/grocery/grocery-list.module.js';
+import { renderGroceryHome } from './js/modules/grocery/grocery-home.js';
 import { renderGroceryBuilderModule } from './js/modules/grocery/grocery-builder.module.js';
 let pass=0, fail=0;
 function eq(n,a,e){const A=JSON.stringify(a),E=JSON.stringify(e); if(A===E){pass++;} else {fail++; print('FAIL',n,A,'!=',E);} }
@@ -27,15 +28,28 @@ eq('body class',document.body.classList.contains('has-bottom-bar'),true);
 eq('initial groups',groupsOf(),[['c1',['a','c']],['c2',['b']]]);
 eq('legacy shown',txt(root.querySelector('.shop-row[data-item-id="c"] .shop-row__name')),'Legacy');
 eq('progress',txt(root.querySelector('[data-progress-text]')),'0 de 3 en el carrito');
+const counts=()=>root.querySelectorAll('.shop-filters [data-count]').map(txt);
+eq('abre en pendientes',root.querySelector('.shop-filters .chip--active').dataset.filter,'pending');
+eq('contadores iniciales',counts(),['3','0','3']);
+eq('comparar solo pendientes',root.querySelector('.shop-compare').getAttribute('href'),'#/mandado/comparar?list=L&scope=pending');
+eq('carrito vacío',txt(root.querySelector('[data-bar-cart]')),'$0.00');
 eq('toolbar sticky separada',[Boolean(root.querySelector('.shop-toolbar [data-progress-text]')),Boolean(root.querySelector('.shop-head [data-progress-text]'))],[true,false]);
 eq('pct 0',txt(root.querySelector('[data-progress-pct]')),'0%');
 const beforeGroupNode=root.querySelector('.shop-group[data-group="c2"]');
+root.querySelector('.shop-row[data-item-id="a"] input').focus();
 root.querySelector('.shop-row[data-item-id="a"] input').click();
+eq('foco en el siguiente pendiente',document.activeElement===root.querySelector('.shop-row[data-item-id="c"] input'),true);
 eq('a moved to purchased',root.querySelectorAll('.shop-purchased .shop-row').map(r=>r.dataset.itemId),['a']);
 eq('groups after',groupsOf(),[['c1',['c']],['c2',['b']]]);
 eq('no full repaint',root.querySelector('.shop-group[data-group="c2"]')===beforeGroupNode,true);
 eq('summary',txt(root.querySelector('.shop-purchased summary')),'Comprados (1)');
 eq('progress2',txt(root.querySelector('[data-progress-text]')),'1 de 3 en el carrito');
+eq('contadores al comprar',counts(),['2','1','3']);
+eq('estimado del carrito sin pendientes',[txt(root.querySelector('[data-bar-cart]')),txt(root.querySelector('[data-bar-missing]'))],['$56.00','1 sin precio real']);
+root.querySelector('[data-filter="purchased"]').click();
+eq('filtrar comprados',[root.classList.contains('shop--filter-purchased'),root.querySelector('.shop-purchased').open],[true,true]);
+root.querySelector('[data-filter="all"]').click();
+eq('filtro todos',root.classList.contains('shop--filter-all'),true);
 eq('pct 33',txt(root.querySelector('[data-progress-pct]')),'33%');
 eq('feedback inmediato',root.querySelector('.shop-row[data-item-id="a"]').classList.contains('shop-row--just-changed'),true);
 eq('persisted',State.getCollection('groceryListItems').find(i=>i.id==='a').purchased,true);
@@ -58,7 +72,7 @@ eq('real saved',State.getCollection('groceryListItems').find(i=>i.id==='a').actu
 eq('subtotal en hoja',txt(modal.querySelector('[data-subtotal]')),'$60.00');
 eq('subtotal tipo',txt(modal.querySelector('[data-subtotal-kind]')),'(precio real)');
 eq('progress3',txt(root.querySelector('[data-progress-text]')),'1 de 3 en el carrito');
-eq('bar real',txt(root.querySelector('[data-bar-real]')),'$60.00');
+eq('carrito real',[txt(root.querySelector('[data-bar-cart]')),txt(root.querySelector('[data-bar-label]'))],['$60.00','Total del carrito']);
 // remove via sheet + undo
 modal.querySelector('.shop-sheet__remove').click();
 eq('modal closed',document.querySelector('.modal-overlay'),null);
@@ -69,6 +83,20 @@ eq('undo label',txt(undo),'Deshacer');
 undo.click();
 eq('restored a',State.getCollection('groceryListItems').find(i=>i.id==='a')?.actualPrice,30);
 eq('a back in purchased',root.querySelectorAll('.shop-purchased .shop-row').map(r=>r.dataset.itemId),['a']);
+root.querySelector('[data-filter="pending"]').click();
+root.querySelector('.shop-row[data-item-id="b"] .shop-row__price').click();
+const fast=document.querySelector('.modal-overlay');
+const price=fast.querySelector('[name="actualPrice"]');
+price.value='25'; price.dispatchEvent({type:'change',bubbles:true});
+eq('precio pendiente fuera del carrito',txt(root.querySelector('[data-bar-cart]')),'$60.00');
+fast.querySelector('form').dispatchEvent({type:'submit',submitter:fast.querySelector('[data-add-to-cart]'),preventDefault(){}});
+eq('precio y compra en una hoja',[document.querySelector('.modal-overlay'),txt(root.querySelector('[data-bar-cart]')),counts()],[null,'$97.50',['1','2','3']]);
+root.querySelector('.shop-row[data-item-id="c"] input').click();
+eq('sin pendientes',[root.querySelector('.shop-compare').hidden,root.querySelector('.shop-empty-hint').classList.contains('hidden')],[true,false]);
+root.querySelector('[data-filter="purchased"]').click();
+root.querySelector('.shop-row[data-item-id="c"] input').click();
+root.querySelector('.shop-row[data-item-id="b"] input').click();
+eq('desmarcar restaura pendientes',[root.querySelector('.shop-compare').hidden,txt(root.querySelector('[data-bar-cart]'))],[false,'$60.00']);
 // finish needsCategory
 root.querySelector('[data-finish]').click();
 await new Promise(r=>r()); 
@@ -162,4 +190,36 @@ directory.querySelector('.list-card .btn--primary').click();
 const copied=State.getCollection('groceryLists').find(l=>l.id===State.getSettings().selectedGroceryListId);
 eq('repetir sin presupuesto conserva null',[copied.status,copied.budget,copied.linkedExpenseId],['open',null,null]);
 eq('repetir reinicia compra',State.getCollection('groceryListItems').filter(i=>i.groceryListId===copied.id).map(i=>[i.purchased,i.actualPrice]),[[false,null]]);
+// Solo se sugieren compras reales repetidas. Ver la sugerencia nunca crea una lista.
+State.reset({
+  groceryCategories: [{ id: 'cat', name: 'Básicos', status: 'active' }],
+  groceryProducts: [{ id: 'p', name: 'Café', categoryId: 'cat', status: 'active' }],
+  productVariants: [{ id: 'v', productId: 'p', purchaseUnit: 'kg', status: 'active', barcode: '012345678905' }],
+  groceryLists: ['a','b'].map((id,i) => ({ id, status: 'closed', startDate: '2026-12-0'+(i+1) })),
+  groceryListItems: ['a','b'].map((id,i) => ({ id, groceryListId: id, productId: 'p', productVariantId: 'v',
+    purchased: Boolean(i), quantity: i+1, unit: 'kg' })),
+  settings: {}, prices: [], budgets: [],
+});
+const past = document.createElement('div');
+document.body.appendChild(past);
+renderGroceryBuilderModule(past);
+eq('una compra y una pendiente no bastan', past.querySelector('[data-suggested]'), null);
+State.getCollection('groceryListItems')[0].purchased=true;
+const nextList = document.createElement('div');
+document.body.appendChild(nextList);
+renderGroceryBuilderModule(nextList);
+eq('sugiere una sola vez sin crear lista', [nextList.querySelectorAll('.builder-row').length,
+  nextList.querySelector('[data-suggested]').dataset.suggested,State.getCollection('groceryLists').length],[1,'2',2]);
+nextList.querySelector('.builder-toggle').click();
+const added = State.getCollection('groceryListItems').at(-1);
+eq('cantidad comprada más reciente, pendiente', [added.quantity,added.purchased],[2,false]);
+const lookup=nextList.querySelector('.builder-search');
+lookup.value='0012345678905';
+lookup.dispatchEvent({type:'input'});
+eq('buscar UPC como EAN y evitar repetición', [nextList.querySelectorAll('.builder-row').length,
+  nextList.querySelector('[data-suggested]')],[1,null]);
+added.actualPrice=50;
+const landing = document.createElement('div');
+renderGroceryHome(landing);
+eq('portada excluye pendientes del carrito',landing.querySelectorAll('.grocery-home__totals strong').map(txt),['$100.00','$0.00']);
 print(`RESULT pass=${pass} fail=${fail}`);

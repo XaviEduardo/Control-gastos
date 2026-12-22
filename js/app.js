@@ -32,7 +32,8 @@ import { showToast } from './components/toast.js';
 import { applyTheme } from './core/theme.js';
 import { hideBootSplash, failBootSplash } from './core/boot-splash.js';
 import { renderSkeletonPage } from './components/skeleton.js';
-import { openMovementForm } from './modules/shared/movement-form.js';
+import { openQuickAdd, pruneQuickAddContext } from './components/quick-add.js';
+import { pruneHeaderControls } from './components/header-controls.js';
 
 // Fuente única de verdad para título+icono de cada ruta (V2-8: antes existía también un
 // <nav> hardcodeado en index.html que se podía desincronizar de esto). El sidebar real se
@@ -49,7 +50,7 @@ const ROUTE_META = {
   '/mandado/armar': { title: 'Agregar productos', icon: 'plus' },
   '/mandado/listas': { title: 'Mis listas', icon: 'cart' },
   '/mandado/lista': { title: 'Mi lista', icon: 'cart' },
-  '/mandado/productos': { title: 'Configuración', icon: 'settings' },
+  '/mandado/productos': { title: 'Catálogo', icon: 'settings' },
   '/mandado/categorias': { title: 'Categorías', icon: 'tag' },
   '/mandado/tiendas': { title: 'Tiendas', icon: 'store' },
   '/mandado/comparar': { title: 'Comparar precios', icon: 'scale' },
@@ -399,17 +400,12 @@ function setupQuickAdd() {
   document.querySelectorAll('[data-quick-add]').forEach((button) => {
     button.disabled = false;
     button.addEventListener('click', () => {
-      // En las vistas con periodo usa el mismo formulario, fecha y refresco de la vista.
-      const contextual = document.querySelector('#appContent [data-add-movement="expense"]');
-      if (contextual) {
-        contextual.click();
-        return;
-      }
-      openMovementForm({ type: 'expense', quick: true, onSaved: () => {
+      // Semana/Mes/Movimientos registran su contexto (fecha del periodo + refresco de la vista).
+      openQuickAdd(button.dataset.quickAdd === 'income' ? 'income' : 'expense', (type) => {
         const path = window.location.hash.slice(1).split('?')[0];
         if (['/dashboard', '/semana', '/mes', '/presupuesto', '/reportes'].includes(path)) rerenderCurrentRoute();
-        else emit('expense:quick-added');
-      } });
+        else emit(`${type}:quick-added`);
+      });
     });
   });
 }
@@ -442,6 +438,8 @@ async function bootstrap() {
   applyTheme();
 
   on('route:change', updatePageHeader);
+  on('route:change', pruneQuickAddContext);
+  on('route:change', pruneHeaderControls);
   on('change', updateLastSavedLabel);
   on('sync:status', updateLastSavedLabel);
   // Las gráficas leen los tokens de color al crearse: si cambia el tema (o el modo del sistema)

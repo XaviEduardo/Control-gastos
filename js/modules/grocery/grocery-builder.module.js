@@ -1,11 +1,12 @@
 // Elegir productos del catálogo. Solo una acción explícita modifica la lista.
+import { addScanner } from './barcode-scanner.js';
 import State from '../../core/state.js';
 import GroceryListRepository from './grocery-list.repository.js';
 import { createCategoryRepository } from '../shared/category-repository.js';
 import { frequentProductIds } from '../../services/groceryService.js';
 import {
   catalogEntries, catalogEntry, hasCatalog, ensureOpenList, setListItemQuantity, repeatLastList,
-  shoppingProgress, quantityStep,
+  shoppingProgress, quantityStep, repeatSuggestions,
 } from '../../services/groceryListBuilderService.js';
 import { renderEmptyState } from '../../components/empty-state.js';
 import { showToast } from '../../components/toast.js';
@@ -99,7 +100,7 @@ export function renderGroceryBuilderModule(container) {
     const search = document.createElement('input');
     search.type = 'search';
     search.className = 'builder-search';
-    search.placeholder = 'Buscar en el catálogo';
+    search.placeholder = 'Producto, marca o código de barras';
     search.setAttribute('aria-label', 'Buscar producto');
     search.autocomplete = 'off';
     search.value = view.search;
@@ -130,7 +131,11 @@ export function renderGroceryBuilderModule(container) {
       chips.appendChild(chip);
     });
 
-    head.append(search, chips);
+    const searchRow = document.createElement('div');
+    searchRow.className = 'catalog-code-row';
+    searchRow.appendChild(search);
+    addScanner(searchRow, search);
+    head.append(searchRow, chips);
     return head;
   }
 
@@ -153,7 +158,17 @@ export function renderGroceryBuilderModule(container) {
       body.appendChild(renderNoResults());
       return;
     }
-    groups.forEach((group) => body.appendChild(renderGroup(group)));
+    if (!view.search.trim() && view.categoryId === 'all') {
+      const picks = repeatSuggestions(listId);
+      if (picks.length) {
+        const byId = new Map(groups.flatMap(group => group.entries.map(entry => [entry.variantId, entry])));
+        const entries = picks.map(pick => ({ ...byId.get(pick.variantId), pick }));
+        body.appendChild(renderGroup({ name: 'Volver a comprar', entries }));
+        const ids = new Set(picks.map(pick => pick.variantId));
+        for (const group of groups) group.entries = group.entries.filter(entry => !ids.has(entry.variantId));
+      }
+    }
+    groups.filter(group => group.entries.length).forEach(group => body.appendChild(renderGroup(group)));
   }
 
   function renderNoResults() {
@@ -161,7 +176,7 @@ export function renderGroceryBuilderModule(container) {
     const wrap = renderEmptyState({
       iconMarkup: 'box',
       title: 'Sin resultados',
-      message: term ? 'Ese producto no está en tu catálogo.' : 'No hay productos en este filtro.',
+      message: view.categoryId !== 'all' ? 'No hay coincidencias en este filtro.' : 'No encontramos productos activos para esta búsqueda.',
     });
     if (view.categoryId !== 'all') {
       const reset = document.createElement('button');
@@ -211,6 +226,7 @@ export function renderGroceryBuilderModule(container) {
   function renderRow(entry) {
     const row = document.createElement('div');
     row.className = 'catalog-row builder-row';
+    if (entry.pick) row.dataset.suggested = String(entry.pick.quantity);
     row.dataset.variantId = entry.variantId;
 
     const main = document.createElement('div');
@@ -220,14 +236,20 @@ export function renderGroceryBuilderModule(container) {
     toggle.className = 'btn builder-toggle';
     toggle.addEventListener('click', () => {
       const current = catalogEntry(entry.variantId, listId);
-      applyQuantity(entry.variantId, current?.inListQty ? 0 : 1, row);
+      applyQuantity(entry.variantId, current?.inListQty ? 0 : entry.pick?.quantity || 1, row);
     });
     const body = document.createElement('span');
     body.className = 'catalog-row__body';
     body.innerHTML = `
-      <span class="catalog-row__title">${escapeHtml(entry.name)}${entry.frequent ? ' <span class="badge badge--neutral">Frecuente</span>' : ''}</span>
+      <span class="catalog-row__title">${escapeHtml(entry.name)}${entry.frequent && !entry.pick ? ' <span class="badge badge--neutral">Frecuente</span>' : ''}</span>
       <span class="catalog-row__meta">${escapeHtml([entry.detail, unitLabel(entry.unit)].filter(Boolean).join(' · '))}</span>
     `;
+    if (entry.pick) {
+      const hint = document.createElement('span');
+      hint.className = 'catalog-row__meta';
+      hint.textContent = `En ${entry.pick.times} compras · Última cantidad ${entry.pick.quantity} ${unitLabel(entry.unit)}`;
+      body.appendChild(hint);
+    }
     const price = document.createElement('span');
     price.className = 'catalog-row__price';
     price.dataset.price = '1';
@@ -259,8 +281,9 @@ export function renderGroceryBuilderModule(container) {
     const inList = entry.inListQty > 0;
     row.classList.toggle('is-checked', inList);
     const toggle = row.querySelector('.builder-toggle');
-    toggle.textContent = inList ? 'Quitar' : '+ Agregar';
-    toggle.setAttribute('aria-label', inList ? `Quitar ${entry.label} de la lista` : `Agregar ${entry.label} a la lista`);
+    const suggestion = row.dataset.suggested ? `${formatQty(row.dataset.suggested)} ${unitLabel(entry.unit)}` : '';
+    toggle.textContent = inList ? 'Quitar' : suggestion ? `+ ${suggestion}` : '+ Agregar';
+    toggle.setAttribute('aria-label', inList ? `Quitar ${entry.label} de la lista` : `Agregar ${suggestion ? suggestion + ' de ' : ''}${entry.label} a la lista`);
     row.querySelector('[data-price]').textContent = entry.suggestedPrice ? `${formatMoney(entry.suggestedPrice)} / ${unitLabel(entry.unit)}` : '';
     const stepper = row.querySelector('.builder-stepper');
     stepper.hidden = !inList;
@@ -316,9 +339,9 @@ export function renderGroceryBuilderModule(container) {
     if (!summary || !go) return;
     const p = shoppingProgress(currentList());
     summary.innerHTML = p.total
-      ? `<strong>${p.total} producto${p.total === 1 ? '' : 's'}</strong> · Est. ${escapeHtml(formatMoney(p.estimatedTotal))}`
+      ? `<strong>${p.total} producto${p.total === 1 ? '' : 's'}</strong> · ${p.unpriced ? 'Parcial' : 'Est.'} ${escapeHtml(formatMoney(p.estimatedTotal))}${p.unpriced ? ` · ${p.unpriced} sin precio` : ''}`
       : '<span class="builder-bar__hint">Agrega un producto</span>';
-    const check = p.total && !currentList()?.linkedExpenseId ? groceryBudgetCheck(p.estimatedTotal, { type: 'month', date: new Date() }) : null;
+    const check = p.total && !p.unpriced && !currentList()?.linkedExpenseId ? groceryBudgetCheck(p.estimatedTotal, { type: 'month', date: new Date() }) : null;
     if (check) {
       summary.insertAdjacentHTML('beforeend', `<div class="grocery-budget-note${check.over ? ' grocery-budget-note--over' : ''}">${escapeHtml(check.text)}</div>`);
     }

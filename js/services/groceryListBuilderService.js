@@ -118,6 +118,7 @@ export function createProductWithVariant(data) {
     unit: data.unit,
     price: data.defaultPrice,
     brand: data.brand,
+    barcode: data.barcode,
     presentationAmount: data.presentationAmount,
     presentationUnit: data.presentationUnit,
     preferredBranchId: data.preferredBranchId,
@@ -145,6 +146,7 @@ export function importProducts(toCreate) {
   const variants = ProductVariantRepository.createMany(toCreate.map((item, i) => ({
     productId: products[i].id,
     brand: item.brand,
+    barcode: item.barcode,
     presentationAmount: item.presentationAmount,
     presentationUnit: item.presentationUnit,
     purchaseUnit: item.unit || 'pza',
@@ -182,6 +184,11 @@ export function importProductsWithCategories(entries) {
 }
 
 // ===================== T7: Armar mandado + En la tienda =====================
+
+// EAN-8, UPC-A, EAN-13 y GTIN-14. Un escáner puede devolver UPC-A con un cero inicial.
+export const barcodeDigits = value => String(value || '').replace(/[\s-]+/g, '');
+export const isBarcode = value => /^(?:\d{8}|\d{12,14})$/.test(value);
+export const barcodeKey = value => barcodeDigits(value).padStart(14, '0');
 
 /** Normaliza para búsqueda: minúsculas, sin acentos, espacios colapsados. */
 export function normalizeSearch(value) {
@@ -229,7 +236,8 @@ function itemsByVariant(listId) {
  * Devuelve [{ categoryId, name, entries: [...] }] (solo grupos con entradas).
  */
 export function catalogEntries({ search = '', categoryId = 'all', listId = null } = {}) {
-  const term = normalizeSearch(search);
+  const code = barcodeDigits(search);
+  const term = isBarcode(code) ? code : normalizeSearch(search);
   const frequent = frequentProductIds();
   const byVariant = itemsByVariant(listId);
   const products = new Map(ProductRepository.list({ includeInactive: false }).map((p) => [p.id, p]));
@@ -243,8 +251,9 @@ export function catalogEntries({ search = '', categoryId = 'all', listId = null 
     if (categoryId === 'frequent' && !frequent.has(product.id)) return;
     if (categoryId && categoryId !== 'all' && categoryId !== 'frequent' && product.categoryId !== categoryId) return;
     if (term) {
-      const haystack = normalizeSearch(`${product.name} ${formatVariantSuffix(variant)}`);
-      if (!haystack.includes(term)) return;
+      const haystack = normalizeSearch(`${product.name} ${formatVariantSuffix(variant)} ${variant.barcode || ''}`);
+      if (!haystack.includes(term) && !(variant.barcode && isBarcode(code) &&
+          barcodeKey(variant.barcode) === barcodeKey(code))) return;
     }
     (groups.get(product.categoryId) || other).entries.push(buildEntry(product, variant, byVariant, frequent));
   });
@@ -252,6 +261,38 @@ export function catalogEntries({ search = '', categoryId = 'all', listId = null 
   const ordered = [...groups.values(), other].filter((g) => g.entries.length);
   ordered.forEach((g) => g.entries.sort((a, b) => a.label.localeCompare(b.label, 'es')));
   return ordered;
+}
+
+// Una sugerencia por producto, sin escribir en la lista. Se exige una compra efectiva
+// de la misma presentación en dos listas distintas entre las cinco últimas terminadas.
+export function repeatSuggestions(listId) {
+  const recent = GroceryListRepository.list().filter(list => list.status === 'closed')
+    .sort((a, b) => (b.startDate || '').localeCompare(a.startDate || '')).slice(0, 5);
+  if (recent.length < 2) return [];
+  const present = new Set(itemsForList(listId).map(item => item.productId));
+  const variants = new Map(ProductVariantRepository.list({ includeInactive: false }).map(v => [v.id, v]));
+  const products = new Set(ProductRepository.list({ includeInactive: false }).map(p => p.id));
+  const purchases = new Map();
+  for (const list of recent) {
+    for (const item of itemsForList(list.id)) {
+      const variant = variants.get(item.productVariantId);
+      if (!item.purchased || !variant || variant.productId !== item.productId ||
+          present.has(item.productId) || !products.has(item.productId)) continue;
+      if (!purchases.has(variant.id)) {
+        const quantity = item.unit === variant.purchaseUnit ? positive(item.quantity) : null;
+        purchases.set(variant.id, { variant, quantity: quantity || 1, lists: new Set() });
+      }
+      purchases.get(variant.id).lists.add(list.id);
+    }
+  }
+  const picks = [];
+  for (const { variant, quantity, lists } of [...purchases.values()].sort((a, b) => b.lists.size - a.lists.size)) {
+    if (lists.size < 2 || present.has(variant.productId)) continue;
+    present.add(variant.productId);
+    picks.push({ variantId: variant.id, quantity, times: lists.size });
+    if (picks.length === 5) break;
+  }
+  return picks;
 }
 
 /** Una sola entrada del catálogo (para refrescar solo la fila afectada). null si no aplica. */
@@ -424,18 +465,38 @@ export function pruneOrphanListItems() {
     .filter((item) => !listIds.has(item.groceryListId) || !productIds.has(item.productId)).map((item) => item.id));
 }
 
+export function shoppingEstimate(items) {
+  let total = 0;
+  let missing = 0;
+  for (const item of items) {
+    if (!positive(item.actualPrice) && !positive(item.estimatedPrice)) {
+      missing += 1;
+      continue;
+    }
+    total += itemEffectiveSubtotal(positive(item.actualPrice) ? item : { ...item, actualPrice: null });
+  }
+  return { total: roundMoney(total), missing };
+}
+
 /** Progreso de compra de una lista (reutiliza listTotals/itemEffectiveSubtotal). `estimatedTotal`
  * es el total proyectado: precio real donde ya se capturó, si no el estimado. */
 export function shoppingProgress(list) {
-  if (!list) return { pending: 0, purchased: 0, total: 0, estimatedTotal: 0, realTotal: 0, budget: null };
+  if (!list) return { pending: 0, purchased: 0, total: 0, estimatedTotal: 0, unpriced: 0, realTotal: 0, cartTotal: 0, cartUnpriced: 0, cartMissingPrices: 0, budget: null };
   const totals = listTotals(list);
   const items = itemsForList(list.id);
+  const cart = items.filter(item => item.purchased);
+  const estimate = shoppingEstimate(items);
+  const basket = shoppingEstimate(cart);
   return {
     pending: totals.itemCount - totals.purchasedCount,
     purchased: totals.purchasedCount,
     total: totals.itemCount,
-    estimatedTotal: roundMoney(items.reduce((sum, item) => sum + itemEffectiveSubtotal(item), 0)),
+    estimatedTotal: estimate.total,
+    unpriced: estimate.missing,
     realTotal: totals.real,
+    cartTotal: basket.total,
+    cartUnpriced: basket.missing,
+    cartMissingPrices: cart.filter(item => !positive(item.actualPrice)).length,
     budget: totals.budget,
   };
 }
@@ -460,21 +521,16 @@ export function finishShopping(listId, { amount = null } = {}) {
 
   const explicit = Number(amount);
   const hasExplicit = amount !== null && amount !== '' && Number.isFinite(explicit) && explicit > 0;
-  const total = hasExplicit ? roundMoney(explicit) : listTotals(list).real;
-  // Algún producto COMPRADO sin precio real válido (> 0): el total real sería parcial. Se pide el
-  // total pagado sugiriendo el efectivo (real donde lo hay, estimado donde no) en vez de
-  // registrar un gasto incompleto.
-  const purchased = itemsForList(listId).filter((i) => i.purchased);
-  const missingPrices = purchased.filter((i) => !(Number(i.actualPrice) > 0)).length;
+  // Un precio anotado antes de marcar el producto no forma parte del ticket.
+  const cart = shoppingProgress(list);
+  const missingPrices = cart.cartMissingPrices;
+  const total = hasExplicit ? roundMoney(explicit) : cart.cartTotal;
   if (!hasExplicit && (!(total > 0) || missingPrices > 0)) {
-    const purchasedEffective = roundMoney(purchased.reduce((sum, i) => sum + roundMoney(
-      (Number(i.quantity) || 0) * (Number(i.actualPrice) > 0 ? Number(i.actualPrice) : (Number(i.estimatedPrice) || 0)),
-    ), 0));
     return {
       ok: false,
       needsAmount: true,
-      suggestedAmount: purchasedEffective || shoppingProgress(list).estimatedTotal,
-      partial: total > 0 && missingPrices > 0,
+      suggestedAmount: cart.cartUnpriced ? 0 : cart.cartTotal,
+      partial: cart.purchased > missingPrices && missingPrices > 0,
       missingPrices,
     };
   }

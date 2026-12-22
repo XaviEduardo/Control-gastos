@@ -4,7 +4,8 @@
 // BudgetRepository.applyCategoryAmounts; aquí solo se calculan montos propuestos).
 
 import State from '../core/state.js';
-import { totalIncome, totalExpenses, categoryExpenseTotal, getMandadoCategoryId } from './financeService.js';
+import { totalIncome, totalExpenses, categoryExpenseTotal, getMandadoCategoryId, previousPeriod, expensesByCategory } from './financeService.js';
+import { shareOfTotal } from './chartSummaryService.js';
 import { budgetProgress } from './budgetService.js';
 import { roundMoney, formatMoney } from '../core/currency.js';
 
@@ -123,4 +124,62 @@ export function groceryBudgetCheck(estimatedTotal, period) {
       ? `Esta lista excede tu presupuesto de mandado por ${formatMoney(Math.abs(after))}`
       : `Te quedan ${formatMoney(progress.remaining)} de mandado este mes; esta lista (~${formatMoney(estimate)}) cabe`,
   };
+}
+
+// El mes completo ya incluye las repeticiones programadas. Solo se descuenta el margen
+// aún sin usar del límite general, nunca se suman otra vez los límites por categoría.
+export function monthOutlook(period, today = new Date()) {
+  const date = period.date;
+  const start = new Date(date.getFullYear(), date.getMonth(), 1);
+  const end = new Date(date.getFullYear(), date.getMonth() + 1, 0);
+  const day = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  if (day > end) return null;
+  const income = totalIncome(period);
+  const expenses = totalExpenses(period);
+  const limit = findBudget('monthly');
+  if (!income && !expenses && !limit) return null;
+  const margin = limit ? roundMoney(Number(limit.amount) - expenses) : null;
+  const days = end.getDate() - (day < start ? 0 : day.getDate() - 1);
+  const daily = margin > 0 ? Math.floor(Math.round(margin * 100) / days) / 100 : null;
+  const balance = income ? roundMoney(income - expenses) : null;
+  const atLimit = income && margin > 0 ? roundMoney(balance - margin) : null;
+  return { balance, atLimit, margin, daily };
+}
+
+// Compara por id, incluidas categorías que solo tuvieron gasto en el periodo anterior.
+export function spendingChanges(period) {
+  const current = expensesByCategory(period);
+  const previous = expensesByCategory(previousPeriod(period));
+  const leading = shareOfTotal(current)[0];
+  if (!leading) return null;
+  const records = new Map(previous.filter(row => row.total > 0).map(({ category, total }) =>
+    [category.id, { category, previous: total, total: 0 }]));
+  const hasHistory = records.size > 0;
+  for (const { category, total } of current) {
+    if (total > 0) records.set(category.id, { category, total, previous: records.get(category.id)?.previous || 0 });
+  }
+  const changes = [...records.values()]
+    .map(row => ({ ...row, difference: roundMoney(row.total - row.previous) }))
+    .filter(row => row.difference !== 0)
+    .sort((a, b) => Math.abs(b.difference) - Math.abs(a.difference));
+  return { leading, hasHistory, changes: hasHistory ? changes : [] };
+}
+
+// El mismo gasto afecta a varios límites en paralelo. Solo se resta una vez del saldo.
+export function simulatePurchase(outlook, amount, entries, categoryId) {
+  const value = Number(amount);
+  if (!Number.isFinite(value) || value <= 0 || roundMoney(value) !== value) return null;
+  const limits = [];
+  if (outlook.margin !== null) limits.push({ label: 'Límite mensual', remaining: roundMoney(outlook.margin - value) });
+  if (categoryId) {
+    for (const { budget, progress } of entries) {
+      const category = budget.scope === 'category' && budget.categoryId === categoryId;
+      const grocery = budget.scope === 'grocery' && categoryId === getMandadoCategoryId();
+      if (category || grocery) limits.push({
+        label: grocery ? 'Límite de mandado' : 'Límite de la categoría',
+        remaining: roundMoney(progress.remaining - value),
+      });
+    }
+  }
+  return { balance: outlook.balance === null ? null : roundMoney(outlook.balance - value), limits };
 }

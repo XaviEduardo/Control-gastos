@@ -52,13 +52,11 @@ export function renderStoresModule(container) {
   }
 
   function renderHeader() {
-    const wrap = document.createElement('div');
-    wrap.className = 'dashboard-header mb-md';
-    wrap.innerHTML = `
-      <div class="dashboard-header__eyebrow">Mandado</div>
-      <h2 class="dashboard-header__title">Tiendas</h2>
-    `;
-    return wrap;
+    // El título visible es #pageTitle (barra global); aquí queda solo para lectores de pantalla.
+    const heading = document.createElement('h2');
+    heading.className = 'dashboard-header__title visually-hidden';
+    heading.textContent = 'Tiendas';
+    return heading;
   }
 
   function renderToolbar() {

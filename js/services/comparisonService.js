@@ -117,17 +117,20 @@ function costForItemAtStore(item, storeId, index) {
     entry.normalized.dimension === dimension && matchesPresentation(entry.priceEntry, item.productVariantId));
   if (!match) return null;
   const { priceEntry, normalized } = match;
-  const baseQuantityNeeded = getBaseQuantity(item.quantity, item.unit);
-  if (baseQuantityNeeded === null) return null;
-  // `cost` es dinero mostrado (se redondea a centavos); pricePerBaseUnit queda sin redondear.
-  return { cost: roundMoney(normalized.pricePerBaseUnit * baseQuantityNeeded), priceEntry, normalized };
+  // La lista también multiplica el precio unitario por la cantidad antes de redondear.
+  // Redondear el precio por gramo o mililitro cambiaría el subtotal al aplicar la sugerencia.
+  const pricePerItemUnit = normalized.pricePerBaseUnit * getBaseQuantity(1, item.unit);
+  const subtotal = pricePerItemUnit * Number(item.quantity);
+  if (!Number.isFinite(subtotal) || subtotal <= 0) return null;
+  return { cost: roundMoney(subtotal), pricePerItemUnit, priceEntry, normalized };
 }
 
-/** NIVEL 2 — Compara una lista de mandado completa entre tiendas: costo de comprar todo
- * en cada tienda (con cobertura parcial explícita) y la compra optimizada (mejor tienda
- * por producto). */
-export function compareListAcrossStores(listId) {
-  const items = itemsForList(listId);
+/** NIVEL 2 — La lista completa sigue siendo el valor predeterminado para reportes.
+ * Filtrar antes de cotizar mantiene cobertura, faltantes y ahorro sobre la misma selección. */
+export function compareListAcrossStores(listId, { scope = 'all' } = {}) {
+  const listItems = itemsForList(listId);
+  const pending = listItems.filter(item => !item.purchased);
+  const items = scope === 'pending' ? pending : listItems;
   const stores = activeStores();
   const index = priceIndex();
 
@@ -162,19 +165,27 @@ export function compareListAcrossStores(listId) {
     ? bestSingleStore
     : null;
 
-  const optimized = comparableItems.map(({ item, options }) => {
-    const best = [...options].sort((a, b) => a.cost - b.cost)[0];
-    const pricePerItemUnit = best.normalized.pricePerBaseUnit * getBaseQuantity(1, item.unit);
-    return {
-      item, store: best.store, cost: best.cost, priceEntry: best.priceEntry, normalized: best.normalized, pricePerItemUnit,
-    };
+  // En empate, preferir la sucursal que ya ofrece más mínimos. Si una sola tiene
+  // todos los mejores precios, el plan nunca sugiere una segunda parada innecesaria.
+  const wins = new Map();
+  const candidates = comparableItems.map(({ item, options }) => {
+    const minimum = Math.min(...options.map(o => o.cost));
+    const tied = options.filter(o => o.cost === minimum);
+    tied.forEach(({ store }) => wins.set(store.id, (wins.get(store.id) || 0) + 1));
+    return { item, tied };
+  });
+  const optimized = candidates.map(({ item, tied }) => {
+    const best = tied.sort((a, b) => wins.get(b.store.id) - wins.get(a.store.id))[0];
+    return { item, ...best };
   });
   const optimizedTotal = roundMoney(optimized.reduce((sum, entry) => sum + entry.cost, 0));
 
   const basket = new Map();
-  for (const { store, cost } of optimized) {
-    if (!basket.has(store.id)) basket.set(store.id, { store, count: 0, total: 0 });
+  for (const entry of optimized) {
+    const { store, cost } = entry;
+    if (!basket.has(store.id)) basket.set(store.id, { store, count: 0, total: 0, entries: [] });
     const subtotal = basket.get(store.id);
+    subtotal.entries.push(entry);
     subtotal.count += 1;
     subtotal.total = roundMoney(subtotal.total + cost);
   }
@@ -184,6 +195,8 @@ export function compareListAcrossStores(listId) {
     : null;
 
   return {
+    listItemCount: listItems.length,
+    pendingCount: pending.length,
     comparableCount: comparableItems.length,
     totalItemCount: items.length,
     unavailableItems,

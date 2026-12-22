@@ -16,19 +16,20 @@ import { itemEffectiveSubtotal } from '../../services/groceryService.js';
 import { formatMoney } from '../../core/currency.js';
 
 /**
- * @param {object} opts { itemId, list, onChange(itemId), onRemove(itemId) }
+ * @param {object} opts { itemId, list, onChange(itemId), onRemove(itemId), onClose() }
  */
-export function openShoppingItemSheet({ itemId, list, field, onChange, onRemove }) {
+export function openShoppingItemSheet({ itemId, list, field, onChange, onRemove, onClose }) {
   const item = GroceryListItemRepository.getById(itemId);
   if (!item) return;
   const { name, detail } = describeItem(item);
+  const quickPurchase = list.status === 'open' && !item.purchased && field === 'actualPrice';
   const formId = `shop-item-${Date.now()}`;
   const activeBranch = list.activeBranchId ? StoreBranchRepository.getById(list.activeBranchId) : null;
   const chains = StoreChainRepository.list({ includeInactive: false });
 
   const form = document.createElement('form');
   form.id = formId;
-  form.className = 'form-grid';
+  form.className = 'form-grid shop-sheet';
   form.noValidate = true;
   form.innerHTML = `
     ${detail ? `<p class="text-muted">${escapeHtml(detail)}</p>` : ''}
@@ -47,7 +48,7 @@ export function openShoppingItemSheet({ itemId, list, field, onChange, onRemove 
         <select id="${formId}-unit" name="unit">${unitOptionsHtml(item.unit)}</select>
       </div>
     </div>
-    ${list.status === 'open' ? `<label class="choice">
+    ${list.status === 'open' && !quickPurchase ? `<label class="choice">
       <input type="checkbox" name="purchased"${item.purchased ? ' checked' : ''}> Ya está en el carrito
     </label>` : ''}
     <details class="shop-sheet__details">
@@ -132,12 +133,16 @@ export function openShoppingItemSheet({ itemId, list, field, onChange, onRemove 
       quantity.focus();
       return;
     }
-    const invalid = form.querySelector('input:invalid');
+    const invalid = [...form.querySelectorAll('input')].find(input => input.validity?.valid === false);
     if (invalid) {
       const details = invalid.closest('details');
       if (details) details.open = true;
       invalid.reportValidity();
       return;
+    }
+    if (event.submitter?.hasAttribute('data-add-to-cart')) {
+      flushDirty();
+      save({ purchased: true });
     }
     modal.close();
   });
@@ -148,7 +153,10 @@ export function openShoppingItemSheet({ itemId, list, field, onChange, onRemove 
   let removing = false;
   function flushDirty() {
     if (removing) return;
-    form.querySelectorAll('[data-dirty]').forEach((el) => el.dispatchEvent(new Event('change')));
+    form.querySelectorAll('[data-dirty]').forEach((el) => {
+      delete el.dataset.dirty;
+      el.dispatchEvent(new Event('change'));
+    });
   }
 
   const footer = document.createElement('div');
@@ -156,15 +164,28 @@ export function openShoppingItemSheet({ itemId, list, field, onChange, onRemove 
   const removeBtn = document.createElement('button');
   removeBtn.type = 'button';
   removeBtn.className = 'btn btn--ghost shop-sheet__remove';
-  removeBtn.textContent = 'Quitar de la lista';
+  removeBtn.textContent = quickPurchase ? 'Quitar' : 'Quitar de la lista';
+  removeBtn.setAttribute('aria-label', 'Quitar de la lista');
   const doneBtn = document.createElement('button');
   doneBtn.type = 'submit';
   doneBtn.setAttribute('form', formId);
-  doneBtn.className = 'btn btn--primary';
+  doneBtn.className = quickPurchase ? 'btn btn--ghost' : 'btn btn--primary';
   doneBtn.textContent = 'Listo';
   footer.append(removeBtn, doneBtn);
+  if (quickPurchase) {
+    const buy = document.createElement('button');
+    buy.type = 'submit';
+    buy.setAttribute('form', formId);
+    buy.dataset.addToCart = '';
+    buy.className = 'btn btn--primary';
+    buy.textContent = 'Al carrito';
+    footer.appendChild(buy);
+  }
 
-  const modal = openModal({ title: name, content: form, footer, onClose: flushDirty });
+  const modal = openModal({ title: name, content: form, footer, onClose: () => {
+    flushDirty();
+    if (!removing) onClose?.();
+  } });
   if (field === 'actualPrice') {
     const input = form.querySelector('[name="actualPrice"]');
     input.focus();

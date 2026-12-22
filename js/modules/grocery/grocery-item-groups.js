@@ -7,7 +7,8 @@
 import StoreChainRepository from '../stores/store-chain.repository.js';
 import StoreBranchRepository from '../stores/store-branch.repository.js';
 import { createCategoryRepository } from '../shared/category-repository.js';
-import { effectiveBranchId, itemEffectiveSubtotal } from '../../services/groceryService.js';
+import { shoppingEstimate } from '../../services/groceryListBuilderService.js';
+import { effectiveBranchId } from '../../services/groceryService.js';
 import { formatMoney } from '../../core/currency.js';
 import { escapeHtml } from '../../core/validators.js';
 import { renderItemRow } from './grocery-item-row.js';
@@ -72,11 +73,12 @@ export function renderGroup({ key, label, items }, list, handlers) {
 
 /** Repinta solo el encabezado de un grupo (conteo + total) con sus items actuales. */
 export function updateGroupHeader(section, items) {
-  const total = items.reduce((sum, item) => sum + itemEffectiveSubtotal(item), 0);
+  const { total, missing } = shoppingEstimate(items);
+  const amount = missing === items.length ? 'Sin precio' : (missing ? 'Parcial · ' : '') + formatMoney(total);
   section.querySelector('.shop-group__header').innerHTML = `
     <span class="shop-group__title">${escapeHtml(section.dataset.label || '')}</span>
     <span class="badge badge--neutral">${items.length}</span>
-    <span class="shop-group__total">${escapeHtml(formatMoney(total))}</span>
+    <span class="shop-group__total">${escapeHtml(amount)}</span>
   `;
 }
 

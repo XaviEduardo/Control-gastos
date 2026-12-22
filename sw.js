@@ -3,7 +3,7 @@
 // se dejan pasar intactas sin pasar por 'respondWith' en absoluto — esta app sincroniza datos
 // reales en vivo con Supabase, así que esas peticiones NUNCA deben servirse desde caché.
 
-const CACHE_NAME = 'control-gastos-shell-v33';
+const CACHE_NAME = 'control-gastos-shell-v37';
 
 const APP_SHELL = [
   './',
@@ -63,6 +63,8 @@ const APP_SHELL = [
   './js/components/period-summary.js',
   './js/components/budget-meter.js',
   './js/components/period-quick.js',
+  './js/components/quick-add.js',
+  './js/components/header-controls.js',
   './js/components/sign-out-action.js',
   './js/components/confirm-dialog.js',
   './js/components/empty-state.js',
@@ -105,6 +107,7 @@ const APP_SHELL = [
   './js/modules/grocery/grocery-builder.module.js',
   './js/modules/grocery/grocery-item-groups.js',
   './js/modules/grocery/grocery-item-row.js',
+  './js/modules/grocery/barcode-scanner.js',
   './js/modules/grocery/grocery-list-item-form.js',
   './js/modules/grocery/grocery-list-item.repository.js',
   './js/modules/grocery/grocery-list.module.js',
@@ -131,8 +134,10 @@ const APP_SHELL = [
   './js/modules/stores/stores.module.js',
   './js/services/comparisonService.js',
   './js/services/chartSummaryService.js',
+  './js/services/calendarPaymentsService.js',
   './js/services/periodViewService.js',
   './js/services/budgetPlanService.js',
+  './js/services/accountDataService.js',
   './js/services/unitService.js',
   './js/services/groceryListBuilderService.js',
   './js/services/groceryService.js',

@@ -1,6 +1,8 @@
 import './minidom.mjs';
 import State from './js/core/state.js';
-import { priceSeries, newestPrices, comparablePrice } from './js/services/priceService.js';
+import { priceSeries, newestPrices, comparablePrice, priceOpportunity } from './js/services/priceService.js';
+import { toISODate } from './js/core/dates.js';
+import { renderGroceryProductsModule } from './js/modules/grocery/products.module.js';
 import { compareProductAcrossStores, compareListAcrossStores } from './js/services/comparisonService.js';
 import { renderPriceHistoryModule } from './js/modules/prices/price-history.module.js';
 
@@ -59,4 +61,44 @@ branch.dispatchEvent({type:'change'});
 eq('filtra sucursal',host.querySelectorAll('.ph-record').length,1);
 eq('sin mutar datos',State.getCollection('prices').map(p=>p.id),['1','2','3','4','5','6']);
 cleanup();
+const today = toISODate(new Date());
+const recent = [
+  price('a1','a','kg',1,110,'14'), price('b1','b','g',500,45,'13'),
+  price('b2','b','kg',1,25,'12'), price('a2','a','kg',1,100,'11'),
+  price('b3','b','kg',1,20,'10','blue'),
+].map(row => ({ ...row, date: today }));
+const branches = new Set(['a','b']);
+const opportunity = rows => priceOpportunity(priceSeries(rows)[0], branches);
+eq('compara presentaciones al último precio por kilo', opportunity(recent)?.savings,20);
+eq('ignora sucursales desactivadas',priceOpportunity(priceSeries(recent)[0],new Set(['a'])),null);
+eq('ignora otras marcas',opportunity([recent[0],recent[4]]),null);
+eq('ignora alternativas antiguas',opportunity([recent[0],{...recent[1], date:'2000-01-01'}]),null);
+eq('un empate no se anuncia como ahorro',opportunity([recent[0],{...recent[1],price:55}]),null);
+State.setCollection('prices',recent);
+host.replaceChildren();
+renderPriceHistoryModule(host);
+eq('aviso de alza',host.querySelector('[data-trend="up"]')?.textContent.includes('Subió'),true);
+eq('enlace a la misma presentación',host.querySelector('.ph-deal')?.getAttribute('href'),'#/mandado/comparar?variant=red');
+State.setCollection('groceryCategories',[{id:'c1', name:'Bebidas',status:'active'}]);
+host.replaceChildren();
+renderGroceryProductsModule(host);
+const search = host.querySelector('.catalog-search');
+search.value = 'blue';
+search.dispatchEvent({type:'input'});
+eq('busca una marca secundaria',host.querySelector('.catalog-row__title')?.textContent,'Café');
+host.querySelector('[data-act="new"]').click();
+const form = document.querySelector('.modal-overlay form');
+const name = form.querySelector('[name="name"]');
+name.value = ' CAFE  ';
+name.dispatchEvent({type:'input'});
+eq('advierte duplicado antes de enviar',name.getAttribute('aria-invalid'),'true');
+form.querySelector('[name="categoryId"]').value = 'c1';
+form.dispatchEvent({type:'submit',preventDefault(){}});
+eq('evita alta duplicada',State.getCollection('groceryProducts').length,1);
+form.querySelector('[data-match] button').click();
+const extra = document.querySelector('.modal-overlay form');
+extra.querySelector('[name="brand"]').value = 'RED';
+extra.querySelector('[name="purchaseUnit"]').value = 'kg';
+extra.dispatchEvent({type:'submit',preventDefault(){}});
+eq('evita otra presentación idéntica',State.getCollection('productVariants').length,2);
 print(`RESULT pass=${pass} fail=${fail}`);

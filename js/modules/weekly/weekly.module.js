@@ -9,7 +9,9 @@ import { renderBudgetMeter } from '../../components/budget-meter.js';
 import { renderEmptyState } from '../../components/empty-state.js';
 import { iconMarkup } from '../../components/icons.js';
 import { openMovementForm } from '../shared/movement-form.js';
-import { renderLeftToSpend, renderQuickActions } from '../../components/period-quick.js';
+import { renderLeftToSpend } from '../../components/period-quick.js';
+import { setQuickAddContext, clearQuickAddContext } from '../../components/quick-add.js';
+import { setHeaderControls, clearHeaderControls } from '../../components/header-controls.js';
 import { escapeHtml } from '../../core/validators.js';
 import { formatMoney, kpiDelta } from '../../core/currency.js';
 import { formatDateShort, startOfWeek, endOfWeek, getISOWeekNumber, toISODate, parseFlexibleDate } from '../../core/dates.js';
@@ -28,7 +30,6 @@ export function renderWeeklyModule(container) {
   container.appendChild(root);
 
   const header = createPeriodHeader({
-    title: 'Resumen semanal',
     prevLabel: 'Semana anterior',
     nextLabel: 'Semana siguiente',
     pickerSummary: 'Elegir otra semana',
@@ -40,6 +41,8 @@ export function renderWeeklyModule(container) {
   const content = document.createElement('div');
   content.className = 'pv-content';
   root.append(header.element, content);
+  // "+ Gasto"/"+ Ingreso" de la barra global registran con la fecha de la semana visible.
+  setQuickAddContext({ root, defaultDate: () => periodEntryDate({ type: 'week', date: referenceDate }), onSaved: () => render() });
 
   function setDate(date) {
     referenceDate = date;
@@ -61,7 +64,6 @@ export function renderWeeklyModule(container) {
 
     const overview = periodOverview(period);
     const parts = [
-      renderQuickActions(render, period),
       renderLeftToSpend(leftToSpend(period), 'esta semana'),
       renderPeriodSummary({
         label: `${label} (${formatDateShort(start)} – ${formatDateShort(end)})`,
@@ -147,4 +149,7 @@ export function renderWeeklyModule(container) {
   }
 
   render();
+  // El selector de periodo sube a la barra global cuando hay espacio (header-controls.js).
+  setHeaderControls(header.element, { root });
+  return () => { clearQuickAddContext(root); clearHeaderControls(root); };
 }

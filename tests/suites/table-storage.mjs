@@ -2,7 +2,8 @@
 // Supabase falso. Outbox persistido, empuje antes de leer, reintentos, dos dispositivos, clear,
 // importación, migraciones y que el modo JSON no cambie. run.sh genera storage_N.js (instancias aisladas).
 import { cloud } from './supabaseClient.js';
-import { uid } from './rich-doc.mjs';
+import { emptyAccount, emptyCatalogs, canReplaceAccount } from '../js/services/accountDataService.js';
+import { uid, makeRichDoc } from './rich-doc.mjs';
 
 let timers = []; let tid = 0;
 globalThis.setTimeout = (fn, ms) => { tid += 1; timers.push({ id: tid, fn, ms }); return tid; };
@@ -342,6 +343,53 @@ print('--- T15 FK huérfana se repara sola');
   check('T15 el tipo de ingreso se volvió a subir', ids('income_types') === uid(1), ids('income_types'));
   check('T15 los ingresos quedaron completos', ids('incomes').split(',').length === 3, ids('incomes'));
   check('T15 sin pendientes ni error', S.getSyncStatus().state === 'synced' && outboxOf(dev) === null, JSON.stringify(S.getSyncStatus()));
+}
+
+// Un borrado explícito conserva la cuenta y las unidades, sin resembrar en otro dispositivo.
+{
+  reset();
+  const { S } = await boot('laptop'); await runTimers();
+  S.setSettings({ palette: 'indigo', mandadoCategoryId: uid(10), selectedGroceryListId: uid(90) });
+  check('T16 bloqueo con cambios pendientes', !canReplaceAccount(S.getSyncStatus()));
+  await runTimers();
+  check('T16 permite borrado sincronizado', canReplaceAccount(S.getSyncStatus()));
+  const backup = S.exportData();
+  check('T16 ejemplos solo para catálogos vacíos', emptyCatalogs(backup).join() === 'groceryCategories');
+  S.importData(emptyAccount(backup));
+  check('T16 borrado confirmado', await S.flush());
+  const { S: mobile } = await boot('movil'); await runTimers();
+  check('T16 sin registros de ejemplo', mobile.get('incomes').length === 0 && emptyCatalogs(mobile.exportData()).length === 3);
+  check('T16 conserva unidades y preferencias', mobile.get('units').length > 0 && mobile.getSettings().palette === 'indigo');
+  check('T16 sin vínculos rotos', !mobile.getSettings().mandadoCategoryId && !mobile.getSettings().selectedGroceryListId);
+  check('T16 respaldo intacto', backup.incomes.length === 2 && backup.settings.mandadoCategoryId === uid(10));
+  for (const state of ['offline', 'auth', 'stale', 'conflict', 'error', 'syncing', 'idle']) {
+    check('T16 bloquea ' + state, !canReplaceAccount({ state }));
+  }
+}
+
+// Catálogo y compra en dispositivos distintos, con una recarga sin conexión.
+{
+  reset();
+  const desk = await boot('escritorio'); await runTimers();
+  desk.S.importData(makeRichDoc()); await desk.S.flush();
+  const phone = await boot('telefono'); await runTimers();
+  cloud.down = true;
+  phone.S.set('groceryListItems', phone.S.get('groceryListItems').map(row =>
+    row.id === uid(81) ? { ...row, purchased: true, actualPrice: 23.75 } : row));
+  await runTimers();
+  check('T17 compra sin conexión pendiente', phone.S.getPendingChanges() === 1);
+  const offline = await boot('telefono', { init: false }); await runTimers();
+  check('T17 mantiene el carrito al recargar sin red', offline.S.get('groceryListItems').find(row => row.id === uid(81))?.actualPrice === 23.75);
+  cloud.down = false;
+  desk.S.set('productVariants', desk.S.get('productVariants').map(row =>
+    row.id === uid(50) ? { ...row, barcode: '012345678905' } : row));
+  await desk.S.flush();
+  const back = await boot('telefono', { init: false }); await runTimers();
+  check('T17 baja la presentación con ceros iniciales', back.S.get('productVariants').find(row => row.id === uid(50))?.barcode === '012345678905');
+  check('T17 sin pendientes al reconectar', back.S.getPendingChanges() === 0);
+  const fresh = await boot('escritorio', { init: false }); await runTimers();
+  const items = fresh.S.get('groceryListItems').filter(row => row.id === uid(81));
+  check('T17 una sola compra en escritorio', items.length === 1 && items[0].purchased && items[0].actualPrice === 23.75);
 }
 
 print(`RESULT pass=${passes} fail=${fails}`);

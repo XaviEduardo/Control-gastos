@@ -1,46 +1,44 @@
-// Encabezado de periodo para Semana y Mes: título, periodo actual (región aria-live), navegación
-// anterior/siguiente, "Hoy" y selector de fecha/mes. Se crea una vez y se actualiza con
-// update(): así el foco no se pierde al navegar y el cambio de periodo se anuncia a lectores
-// de pantalla. Solo presenta: las fechas y el cálculo del periodo llegan de quien lo usa.
+// Selector de periodo para Semana y Mes en una sola fila: ‹ [Semana 52 · 21/12 – 27/12 ▾] › Hoy.
+// La etiqueta es un botón que despliega el selector de fecha/mes. El título de la pantalla lo
+// pone la barra global (#pageTitle), así que aquí no hay título propio. Se crea una vez y se
+// actualiza con update(): el foco no se pierde al navegar y el cambio de periodo se anuncia a
+// lectores de pantalla (región aria-live). Solo presenta: el periodo lo calcula quien lo usa.
 
 import { iconMarkup } from './icons.js';
 import { generateId } from '../core/id.js';
 import { MONTH_NAMES } from '../core/dates.js';
 import { escapeHtml } from '../core/validators.js';
+import { DISMISS_EVENT } from './header-controls.js';
 
 /**
- * @param {object} opts { eyebrow, title, prevLabel, nextLabel, todayLabel, pickerSummary,
- *   picker: {kind:'date', id?, label, onChange(dateStr)} | {kind:'month', onChange(month, year)},
+ * @param {object} opts { prevLabel, nextLabel, pickerSummary (texto accesible del botón que abre
+ *   el selector), picker: {kind:'date', id?, label, onChange(dateStr)} | {kind:'month', onChange(month, year)},
  *   onPrev, onNext, onToday }
  * @returns {{ element: HTMLElement, update(state) }} update({ label, caption, isCurrent, pickerValue })
  *   pickerValue: dateStr (kind 'date') o { month, year } (kind 'month').
  */
 export function createPeriodHeader({
-  eyebrow = 'Finanzas', title, prevLabel, nextLabel, pickerSummary, picker, onPrev, onNext, onToday,
+  prevLabel, nextLabel, pickerSummary, picker, onPrev, onNext, onToday,
 }) {
   const uid = generateId();
   const element = document.createElement('section');
   element.className = 'pv-head';
+  element.setAttribute('aria-label', 'Periodo');
   element.innerHTML = `
-    <div class="pv-head__titles">
-      <div class="dashboard-header__eyebrow">${escapeHtml(eyebrow)}</div>
-      <h2 class="dashboard-header__title">${escapeHtml(title)}</h2>
-    </div>
-    <div class="pv-period card">
-      <div class="pv-period__nav">
-        <button type="button" class="btn btn--icon btn--ghost" data-period-prev title="${escapeHtml(prevLabel)}" aria-label="${escapeHtml(prevLabel)}">${iconMarkup('chevron-left', { size: 18 })}</button>
-        <div class="pv-period__label" role="status" aria-live="polite" aria-atomic="true">
+    <div class="pv-period">
+      <button type="button" class="btn btn--icon btn--ghost" data-period-prev title="${escapeHtml(prevLabel)}" aria-label="${escapeHtml(prevLabel)}">${iconMarkup('chevron-left', { size: 18 })}</button>
+      <button type="button" class="pv-period__label" data-period-toggle aria-expanded="false" aria-controls="pv-picker-${uid}">
+        <span class="pv-period__status" role="status" aria-live="polite" aria-atomic="true">
           <strong data-period-label></strong>
           <span class="pv-period__caption" data-period-caption></span>
-        </div>
-        <button type="button" class="btn btn--icon btn--ghost" data-period-next title="${escapeHtml(nextLabel)}" aria-label="${escapeHtml(nextLabel)}">${iconMarkup('chevron-right', { size: 18 })}</button>
-        <button type="button" class="btn btn--secondary pv-period__today" data-period-today hidden>Hoy</button>
-      </div>
-      <details class="period-picker">
-        <summary>${escapeHtml(pickerSummary)}</summary>
-        <div class="period-nav__jump" data-picker></div>
-      </details>
+        </span>
+        <span class="visually-hidden">. ${escapeHtml(pickerSummary)}</span>
+        <span class="pv-period__chevron" aria-hidden="true">${iconMarkup('chevron-down', { size: 16 })}</span>
+      </button>
+      <button type="button" class="btn btn--icon btn--ghost" data-period-next title="${escapeHtml(nextLabel)}" aria-label="${escapeHtml(nextLabel)}">${iconMarkup('chevron-right', { size: 18 })}</button>
+      <button type="button" class="btn btn--secondary pv-period__today" data-period-today hidden>Hoy</button>
     </div>
+    <div class="pv-period__picker period-nav__jump" id="pv-picker-${uid}" data-picker hidden></div>
   `;
   const $ = (selector) => element.querySelector(selector);
   $('[data-period-prev]').addEventListener('click', () => onPrev());
@@ -48,6 +46,20 @@ export function createPeriodHeader({
   $('[data-period-today]').addEventListener('click', () => onToday());
 
   const pickerHost = $('[data-picker]');
+  const toggle = $('[data-period-toggle]');
+  function setPickerOpen(open, { restoreFocus = false } = {}) {
+    pickerHost.hidden = !open;
+    toggle.setAttribute('aria-expanded', String(open));
+    if (open) pickerHost.querySelector('input, select')?.focus({ preventScroll: true });
+    else if (restoreFocus) toggle.focus({ preventScroll: true });
+  }
+  setPickerOpen(false);
+  toggle.addEventListener('click', () => setPickerOpen(pickerHost.hidden));
+  // En la barra global el selector es un desplegable: se cierra con clic fuera o al moverse.
+  element.addEventListener(DISMISS_EVENT, () => setPickerOpen(false));
+  pickerHost.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') setPickerOpen(false, { restoreFocus: true });
+  });
   let dateInput = null;
   let monthSelect = null;
   let yearInput = null;

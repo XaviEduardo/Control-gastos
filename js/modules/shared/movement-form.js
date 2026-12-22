@@ -20,14 +20,15 @@ const expenseCategoryRepo = createCategoryRepository('expenseCategories');
 
 /** quick: captura con monto primero y opciones de fecha y repetición plegadas. Se usa por
  * defecto al crear un gasto. existing: registro a editar. defaultDate: fecha inicial ISO. */
-export function openMovementForm({ type, existing, defaultDate, onSaved, quick }) {
+export function openMovementForm({ type, existing, repeatFrom, defaultDate, onSaved, quick }) {
+  const source = existing || repeatFrom;
   const isIncome = type === 'income';
   const isQuick = !existing && (quick ?? true);
   const categoryRepo = isIncome ? incomeTypeRepo : expenseCategoryRepo;
   const categories = categoryRepo.list({ includeInactive: false });
-  const existingCategoryId = isIncome ? existing?.incomeTypeId : existing?.categoryId;
+  const existingCategoryId = isIncome ? source?.incomeTypeId : source?.categoryId;
   // Conserva la categoría de un movimiento si fue desactivada después de registrarlo.
-  if (existingCategoryId && !categories.some((category) => category.id === existingCategoryId)) {
+  if (existing && existingCategoryId && !categories.some((category) => category.id === existingCategoryId)) {
     const currentCategory = categoryRepo.list().find((category) => category.id === existingCategoryId);
     if (currentCategory) categories.push(currentCategory);
   }
@@ -55,12 +56,12 @@ export function openMovementForm({ type, existing, defaultDate, onSaved, quick }
   const descriptionHtml = `
     <div>
       <label for="${formId}-description">Concepto${isQuick ? ' (opcional)' : ''}</label>
-      <input type="text" id="${formId}-description" name="description" ${isQuick ? `placeholder="${defaultConcept}"` : 'required'} value="${escapeHtml(existing?.description || '')}">
+      <input type="text" id="${formId}-description" name="description" ${isQuick ? `placeholder="${defaultConcept}"` : 'required'} value="${escapeHtml(source?.description || '')}">
     </div>`;
   const amountHtml = `
       <div>
         <label for="${formId}-amount">Monto</label>
-        <input type="number" inputmode="decimal" id="${formId}-amount" name="amount" min="0.01" step="0.01" required ${isQuick ? 'placeholder="0.00"' : ''} value="${escapeHtml(existing?.amount ?? '')}">
+        <input type="number" inputmode="decimal" id="${formId}-amount" name="amount" min="0.01" step="0.01" required ${isQuick ? 'placeholder="0.00"' : ''} value="${escapeHtml(source?.amount ?? '')}">
       </div>`;
   const dateHtml = `
       <div>
@@ -129,7 +130,7 @@ export function openMovementForm({ type, existing, defaultDate, onSaved, quick }
   if (chipRow) {
     const expenses = ExpenseRepository.list();
     const lastUsed = lastUsedCategoryId(expenses, categories);
-    if (lastUsed) categorySelect.value = lastUsed;
+    if (lastUsed && !existingCategoryId) categorySelect.value = lastUsed;
     const syncChips = () => {
       chipRow.querySelectorAll('button').forEach((chip) => {
         const active = chip.dataset.categoryId === categorySelect.value;
@@ -303,7 +304,7 @@ export function openMovementForm({ type, existing, defaultDate, onSaved, quick }
       // Este formulario simplificado no edita dueDay/paymentMethod: se preservan los
       // valores existentes para no perder información al editar desde el calendario.
       payload.dueDay = appliedTemplatePayload?.dueDay ?? existing?.dueDay ?? '';
-      payload.paymentMethod = appliedTemplatePayload?.paymentMethod ?? existing?.paymentMethod ?? '';
+      payload.paymentMethod = appliedTemplatePayload?.paymentMethod ?? source?.paymentMethod ?? '';
     }
 
     const { valid, errors } = validate([
@@ -334,6 +335,6 @@ export function openMovementForm({ type, existing, defaultDate, onSaved, quick }
     else if (isIncome && !existing) {
       showToast('Ingreso agregado', { action: { label: 'Ajustar presupuesto', onClick: () => { window.location.hash = '#/presupuesto'; } } });
     } else showToast(existing ? `${isIncome ? 'Ingreso' : 'Gasto'} actualizado` : `${isIncome ? 'Ingreso' : 'Gasto'} agregado`);
-    onSaved?.();
+    onSaved?.(payload.date);
   });
 }

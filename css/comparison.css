@@ -29,6 +29,12 @@
   min-width: 0;
 }
 .cmp-controls > label, .cmp-picker { flex: 1 1 26rem; }
+.cmp-scope.filter-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  flex: 1 1 22rem;
+}
+.cmp-scope .filter-switch__button { padding-inline: var(--space-xs); }
 .cmp-picker > * { flex: 1 1 12rem; min-width: 0; }
 .cmp-picker label, .cmp-controls label, .cmp-picker .form-label { min-width: 0; margin: 0; color: var(--color-text-secondary); }
 .cmp-picker select, .cmp-controls select, .cmp-picker__product, .cmp-search input {
@@ -151,3 +157,10 @@
     column-gap: var(--space-md);
   }
 }
+
+.cmp-show-plan { margin-top: var(--space-md); }
+.cmp-plan { scroll-margin-top: calc(var(--header-height, 64px) + var(--space-md)); }
+.cmp-plan .cmp-heading { gap: var(--space-xs); }
+.cmp-plan .cmp-heading button { font-size: var(--font-size-sm); }
+.cmp-plan .cmp-heading h2 { margin: 0; }
+.cmp-plan .cmp-cart[open] summary { color: var(--color-primary); }

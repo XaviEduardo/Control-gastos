@@ -11,6 +11,7 @@ export function renderComparisonModule(container) {
     productId: variant?.productId || params?.get('product'),
     variantId: variant?.status === 'active' ? variant.id : null,
     listId: params?.get('list'),
+    scope: params?.get('scope') === 'pending' ? 'pending' : 'all',
   };
   let mode = params?.has('list') ? 'list' : 'product';
   const root = document.createElement('div');
@@ -33,7 +34,8 @@ export function renderComparisonModule(container) {
     // Volver desde Historial recupera los filtros sin crear una entrada por cada selección.
     const key = mode === 'list' ? 'list' : state.variantId ? 'variant' : 'product';
     const value = mode === 'list' ? state.listId : state.variantId || state.productId;
-    if (value) window.history?.replaceState(window.history.state, '', `#/mandado/comparar?${key}=${encodeURIComponent(value)}`);
+    const scope = mode === 'list' && state.scope === 'pending' ? '&scope=pending' : '';
+    if (value) window.history?.replaceState(window.history.state, '', `#/mandado/comparar?${key}=${encodeURIComponent(value)}${scope}`);
   }
 
   for (const button of root.querySelectorAll('[data-mode]')) {

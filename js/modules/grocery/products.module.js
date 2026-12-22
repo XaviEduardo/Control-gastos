@@ -3,7 +3,7 @@
 // (Product + primera variante, vía groceryListBuilderService) y la lista muestra una fila por
 // producto con su variante principal. Ningún cálculo financiero vive aquí.
 
-import State from '../../core/state.js';
+import { addScanner } from './barcode-scanner.js';
 import ProductRepository from './product.repository.js';
 import ProductVariantRepository from './product-variant.repository.js';
 import StoreChainRepository from '../stores/store-chain.repository.js';
@@ -16,7 +16,10 @@ import { showToast } from '../../components/toast.js';
 import { navigateTo } from '../../core/router.js';
 import { formatMoney } from '../../core/currency.js';
 import { escapeHtml } from '../../core/validators.js';
-import { createProductWithVariant, suggestedPrice, setProductStatus, setVariantStatus, normalizeSearch } from '../../services/groceryListBuilderService.js';
+import {
+  createProductWithVariant, suggestedPrice, setProductStatus, setVariantStatus, normalizeSearch,
+  barcodeDigits, isBarcode, barcodeKey,
+} from '../../services/groceryListBuilderService.js';
 import { unitLabel, unitOptionsHtml } from './units.js';
 import { formatVariantLabel, formatVariantSuffix } from './variant-format.js';
 import { openProductImport } from './product-import.js';
@@ -53,6 +56,36 @@ function showError(form, messages) {
   el.classList.toggle('hidden', !messages.length);
 }
 
+function attachBarcode(form, initial, variantId) {
+  const field = document.createElement('div');
+  field.className = 'catalog-barcode';
+  field.innerHTML = `<label for="${form.id}-code">Código de barras (opcional)</label>
+    <div class="catalog-code-row">
+      <input id="${form.id}-code" type="text" name="barcode" inputmode="numeric" autocomplete="off"
+        placeholder="8, 12, 13 o 14 dígitos" aria-describedby="${form.id}-feedback">
+    </div><span id="${form.id}-feedback" class="catalog-code-feedback" role="status"></span>`;
+  const input = field.querySelector('input');
+  input.value = initial || '';
+  const feedback = field.querySelector('span');
+  addScanner(field.querySelector('.catalog-code-row'), input);
+  form.querySelector('.form-error').before(field);
+  function validate(submit) {
+    const code = barcodeDigits(input.value);
+    const duplicate = isBarcode(code) && ProductVariantRepository.list().find(v =>
+      v.id !== variantId && v.barcode && barcodeKey(v.barcode) === barcodeKey(code));
+    const message = duplicate
+      ? `Código registrado en ${ProductRepository.getById(duplicate.productId)?.name || 'otra presentación'}.`
+      : submit && input.value.trim() && !isBarcode(code) ? 'Escribe 8, 12, 13 o 14 dígitos.' : '';
+    feedback.textContent = message;
+    input.setAttribute('aria-invalid', String(Boolean(message)));
+    if (submit && message) input.focus();
+    return !message;
+  }
+  input.addEventListener('input', () => validate(false));
+  if (initial) validate(false);
+  return () => validate(true);
+}
+
 export function renderGroceryProductsModule(container) {
   ensureActionMenuOutsideClick();
   const query = location.hash.split('?')[1];
@@ -65,10 +98,14 @@ export function renderGroceryProductsModule(container) {
   const categoryName = (id) => categoryRepo.list().find((c) => c.id === id)?.name || 'Sin categoría';
 
   function filteredProducts() {
-    const term = normalizeSearch(view.search.trim());
+    const term = isBarcode(barcodeDigits(view.search)) ? barcodeDigits(view.search) : normalizeSearch(view.search);
     return ProductRepository.list()
       .filter((p) => (view.categoryFilter === 'all' ? true : p.categoryId === view.categoryFilter))
-      .filter((p) => (!term ? true : normalizeSearch(p.name).includes(term)))
+      .filter(p => !term || normalizeSearch(p.name).includes(term) ||
+        ProductVariantRepository.forProduct(p.id).some(v =>
+          normalizeSearch(`${p.name} ${formatVariantLabel(v).replaceAll(' · ', ' ')}`).includes(term) ||
+          normalizeSearch(v.brand).includes(term) ||
+          (v.barcode && (String(v.barcode).includes(term) || (isBarcode(term) && barcodeKey(v.barcode) === barcodeKey(term))))))
       .sort((a, b) => a.name.localeCompare(b.name));
   }
 
@@ -100,8 +137,8 @@ export function renderGroceryProductsModule(container) {
     wrap.className = 'mb-md';
     const search = document.createElement('input');
     search.type = 'search';
-    search.placeholder = 'Buscar producto...';
-    search.setAttribute('aria-label', 'Buscar producto');
+    search.placeholder = 'Producto, marca, presentación o código';
+    search.setAttribute('aria-label', search.placeholder);
     search.value = view.search;
     search.className = 'catalog-search';
     search.addEventListener('input', () => { view.search = search.value; refreshList(); });
@@ -128,7 +165,11 @@ export function renderGroceryProductsModule(container) {
       });
       chips.appendChild(chip);
     });
-    wrap.append(search, chips);
+    const searchRow = document.createElement('div');
+    searchRow.className = 'catalog-code-row catalog-code-row--search';
+    searchRow.appendChild(search);
+    addScanner(searchRow, search);
+    wrap.append(searchRow, chips);
     return wrap;
   }
 
@@ -155,7 +196,7 @@ export function renderGroceryProductsModule(container) {
         iconMarkup: 'box',
         title: hasAny ? 'Sin resultados' : 'Tu catálogo está vacío',
         message: hasAny ? 'Prueba otro nombre o categoría.' : 'Agrega un producto o importa varios de una vez.',
-        actionLabel: view.search.trim() ? 'Crear producto con este nombre' : undefined,
+        actionLabel: isBarcode(barcodeDigits(view.search)) ? 'Registrar con este código' : view.search.trim() ? 'Crear producto con este nombre' : undefined,
         onAction: () => openProductForm(),
       });
       return empty;
@@ -191,7 +232,7 @@ export function renderGroceryProductsModule(container) {
     body.className = 'catalog-row__body';
     body.innerHTML = `
       <div class="catalog-row__title">${escapeHtml(product.name)}${inactive ? ' <span class="badge badge--neutral">Inactivo</span>' : ''}</div>
-      <div class="catalog-row__meta">${escapeHtml(categoryName(product.categoryId))} · ${escapeHtml(detail)}${escapeHtml(extra)}</div>
+      <div class="catalog-row__meta">${escapeHtml(categoryName(product.categoryId))} · ${escapeHtml(detail)}${escapeHtml(extra)}${primary?.barcode ? ' · ' + escapeHtml(primary.barcode) : ''}</div>
     `;
     const price = document.createElement('div');
     price.innerHTML = priceMarkup(primary);
@@ -222,7 +263,7 @@ export function renderGroceryProductsModule(container) {
     body.className = 'catalog-row__body';
     body.innerHTML = `
       <div class="catalog-row__title">${escapeHtml(formatVariantLabel(variant))}${variant.status === 'inactive' ? ' <span class="badge badge--neutral">Inactivo</span>' : ''}</div>
-      <div class="catalog-row__meta">Presentación de ${escapeHtml(product.name)}</div>
+      <div class="catalog-row__meta">Presentación de ${escapeHtml(product.name)}${variant.barcode ? ' · ' + escapeHtml(variant.barcode) : ''}</div>
     `;
     const price = document.createElement('div');
     price.innerHTML = priceMarkup(variant);
@@ -243,9 +284,18 @@ export function renderGroceryProductsModule(container) {
     return row;
   }
 
-  function dupMessage(name, ignoreId) {
-    const dup = ProductRepository.findByName(name);
-    return dup && dup.id !== ignoreId ? [`Ya existe un producto llamado "${dup.name}".`] : [];
+  function duplicateProduct(name, ignoreId) {
+    const key = normalizeSearch(name);
+    return key && ProductRepository.list().find(p => p.id !== ignoreId && normalizeSearch(p.name) === key);
+  }
+
+  function duplicateVariant(productId, fields, existing) {
+    const same = v => normalizeSearch(v.brand) === normalizeSearch(fields.brand) &&
+      Number(v.presentationAmount || 0) === Number(fields.presentationAmount || 0) &&
+      (v.presentationUnit || null) === fields.presentationUnit && v.purchaseUnit === fields.purchaseUnit;
+    if (existing && same(existing)) return false;
+    return ProductVariantRepository.forProduct(productId).some(v =>
+      v.id !== existing?.id && normalizeSearch(v.name) === normalizeSearch(existing?.name) && same(v));
   }
 
   // Alta en un solo paso (Product + primera variante) o edición del producto + su variante principal.
@@ -262,6 +312,7 @@ export function renderGroceryProductsModule(container) {
     const catOptions = [...categories, ...(existing && !categories.some((c) => c.id === existing.categoryId)
       ? categoryRepo.list().filter((c) => c.id === existing.categoryId) : [])];
 
+    const searchedCode = isBarcode(barcodeDigits(view.search)) ? barcodeDigits(view.search) : '';
     const formId = `grocery-product-form-${Date.now()}`;
     const form = document.createElement('form');
     form.id = formId;
@@ -270,7 +321,8 @@ export function renderGroceryProductsModule(container) {
     form.innerHTML = `
       <div>
         <label for="${formId}-name">Nombre *</label>
-        <input type="text" id="${formId}-name" name="name" autocomplete="off" value="${escapeHtml(existing?.name ?? view.search.trim())}">
+        <input type="text" id="${formId}-name" name="name" autocomplete="off" aria-describedby="${formId}-match" value="${escapeHtml(existing?.name ?? (searchedCode ? '' : view.search.trim()))}">
+        <div id="${formId}-match" data-match role="status" aria-live="polite"></div>
       </div>
       <div class="form-row">
         <div>
@@ -316,6 +368,7 @@ export function renderGroceryProductsModule(container) {
       <p class="form-error hidden" role="alert"></p>
     `;
 
+    const validCode = attachBarcode(form, existing ? primary?.barcode : searchedCode, primary?.id);
     let addAnotherBtn = null;
     if (!existing) {
       addAnotherBtn = document.createElement('button');
@@ -326,22 +379,59 @@ export function renderGroceryProductsModule(container) {
     const { footer, cancelBtn } = buildFooter(formId, existing ? 'Guardar cambios' : 'Guardar en catálogo', addAnotherBtn);
     const modal = openModal({ title: existing ? 'Editar producto' : 'Nuevo producto', content: form, footer });
     cancelBtn.addEventListener('click', () => modal.close());
-    form.querySelector('input[name="name"]').focus();
+    const nameInput = form.querySelector('input[name="name"]');
+    const match = form.querySelector('[data-match]');
+    function checkName() {
+      const duplicate = duplicateProduct(nameInput.value, existing?.id);
+      nameInput.setAttribute('aria-invalid', String(Boolean(duplicate)));
+      match.replaceChildren();
+      if (!duplicate) return false;
+      const inactive = duplicate.status === 'inactive';
+      const note = document.createElement('p');
+      note.className = 'text-muted';
+      note.textContent = `«${duplicate.name}» ya existe en ${categoryName(duplicate.categoryId)}.${inactive ? ' Está inactivo.' : ''}`;
+      match.appendChild(note);
+      if (!existing) {
+        const action = document.createElement('button');
+        action.type = 'button';
+        action.className = 'btn btn--secondary btn--block';
+        action.textContent = inactive ? 'Reactivar producto' : 'Agregar otra presentación';
+        action.addEventListener('click', () => {
+          modal.close();
+          if (inactive) {
+            setProductStatus(duplicate.id, 'active');
+            view.search = duplicate.name;
+            view.categoryFilter = 'all';
+            render();
+            showToast('Producto reactivado en el catálogo');
+          } else {
+            openVariantForm(duplicate, null, new FormData(form));
+          }
+        });
+        match.appendChild(action);
+      }
+      return true;
+    }
+    nameInput.addEventListener('input', checkName);
+    checkName();
+    nameInput.focus();
 
     function save(addAnother) {
+      if (!validCode()) return;
       const data = new FormData(form);
       const name = String(data.get('name') || '').trim();
       const categoryId = data.get('categoryId');
       const errors = [];
       if (!name) errors.push('El nombre es obligatorio.');
       if (!categoryId) errors.push('Selecciona una categoría.');
-      if (name) errors.push(...dupMessage(name, existing?.id));
+      if (checkName()) { nameInput.focus(); return; }
       const priceRaw = data.get('defaultPrice');
       if (priceRaw !== '' && !(Number(priceRaw) >= 0)) errors.push('El precio no es válido.');
       if (errors.length) { showError(form, errors); return; }
       showError(form, []);
 
       const variantFields = {
+        barcode: barcodeDigits(data.get('barcode')),
         brand: data.get('brand'),
         presentationAmount: data.get('presentationAmount'),
         presentationUnit: data.get('presentationUnit') || null,
@@ -349,6 +439,10 @@ export function renderGroceryProductsModule(container) {
         defaultPrice: priceRaw,
       };
       const notes = data.get('notes');
+      if (existing && duplicateVariant(existing.id, { ...variantFields, purchaseUnit: data.get('unit') }, primary)) {
+        showError(form, ['Ya existe esa presentación. Revisa la marca, cantidad y unidad.']);
+        return;
+      }
       try {
         if (existing) {
           ProductRepository.update(existing.id, { name, categoryId, notes: String(notes || '').trim(), preferredUnit: data.get('unit') });
@@ -366,9 +460,11 @@ export function renderGroceryProductsModule(container) {
       if (addAnother) {
         showToast(`"${name}" agregado al catálogo`);
         form.querySelector('input[name="name"]').value = '';
+        form.querySelector('input[name="barcode"]').value = '';
         form.querySelector('input[name="defaultPrice"]').value = '';
         form.querySelector('input[name="brand"]').value = '';
         form.querySelector('input[name="presentationAmount"]').value = '';
+        form.querySelector('select[name="presentationUnit"]').value = '';
         form.querySelector('textarea[name="notes"]').value = '';
         form.querySelector('input[name="name"]').focus();
         refreshList();
@@ -388,7 +484,7 @@ export function renderGroceryProductsModule(container) {
   }
 
   // "Agregar presentación" (variante extra) o edición de una variante adicional.
-  function openVariantForm(product, existing) {
+  function openVariantForm(product, existing, draft) {
     const formId = `product-variant-form-${Date.now()}`;
     const form = document.createElement('form');
     form.id = formId;
@@ -429,16 +525,25 @@ export function renderGroceryProductsModule(container) {
       </div>
       <p class="form-error hidden" role="alert"></p>
     `;
+    const validCode = attachBarcode(form, existing?.barcode || draft?.get('barcode'), existing?.id);
+    if (draft) {
+      for (const key of ['brand', 'presentationAmount', 'presentationUnit', 'preferredBranchId', 'defaultPrice']) {
+        form.querySelector(`[name="${key}"]`).value = draft.get(key) || '';
+      }
+      if (draft.get('unit')) form.querySelector('[name="purchaseUnit"]').value = draft.get('unit');
+    }
     const { footer, cancelBtn } = buildFooter(formId, existing ? 'Guardar cambios' : 'Agregar presentación');
     const modal = openModal({ title: existing ? 'Editar presentación' : 'Agregar presentación', content: form, footer });
     cancelBtn.addEventListener('click', () => modal.close());
 
     form.addEventListener('submit', (event) => {
       event.preventDefault();
+      if (!validCode()) return;
       const data = new FormData(form);
       const priceRaw = data.get('defaultPrice');
       if (priceRaw !== '' && !(Number(priceRaw) >= 0)) { showError(form, ['El precio no es válido.']); return; }
       const payload = {
+        barcode: barcodeDigits(data.get('barcode')),
         brand: data.get('brand'),
         presentationAmount: data.get('presentationAmount'),
         presentationUnit: data.get('presentationUnit') || null,
@@ -446,6 +551,10 @@ export function renderGroceryProductsModule(container) {
         preferredBranchId: data.get('preferredBranchId') || null,
         defaultPrice: priceRaw,
       };
+      if (duplicateVariant(product.id, payload, existing)) {
+        showError(form, ['Ya existe esa presentación. Revisa la marca, cantidad y unidad.']);
+        return;
+      }
       if (existing) ProductVariantRepository.update(existing.id, payload);
       else ProductVariantRepository.create({ ...payload, productId: product.id });
       modal.close();

@@ -6,22 +6,11 @@
   gap: var(--space-md);
 }
 
-.movements-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: var(--space-md);
-}
-
-.movements-header__actions,
 .movement-form__actions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-sm);
 }
-
-.movements-header__actions .btn { min-height: var(--control-height); }
 
 /* Periodo + filtros en una sola tarjeta. */
 .movements-toolbar {
@@ -64,6 +53,8 @@
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-sm);
 }
+
+.movements-filters__panel { display: contents; }
 
 .movements-filters__search,
 .movements-filters__category {
@@ -343,7 +334,7 @@
 .movement-form__schedule > div { min-width: 0; }
 
 @media (max-width: 639px) {
-  .movements-header__actions, .movement-form__actions {
+  .movement-form__actions {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     width: 100%;
@@ -363,10 +354,6 @@
 
 .movements-more { display: none; }
 @media (max-width: 639px) {
-  .movements-header > div:first-child {
-    position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
-    overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
-  }
   .movements-more {
     display: flex; justify-content: space-between; align-items: center;
     color: var(--color-primary); min-height: var(--control-height);
@@ -375,5 +362,7 @@
   }
   .movements-more::after { content: '−'; font-size: var(--font-size-lg); }
   .movements-more[aria-expanded="false"]::after { content: '+'; }
-  .movements-more[aria-expanded="false"] ~ :is(input, select) { display: none; }
+  .movements-more[aria-expanded="false"] + .movements-filters__panel > :is(input, select) { display: none; }
+  /* Los chips de tipo van antes del botón aunque en el DOM estén dentro del panel. */
+  .movements-filters__kinds { order: -1; }
 }

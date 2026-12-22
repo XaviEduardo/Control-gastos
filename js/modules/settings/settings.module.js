@@ -9,8 +9,10 @@ import State from '../../core/state.js';
 import StorageService from '../../core/storage.js';
 import { setCurrency } from '../../core/currency.js';
 import {
-  PALETTES, getAppearance, setMode, setPalette,
+  PALETTES, DEFAULT_PALETTE, getAppearance, setAppearance, setMode, setPalette,
 } from '../../core/theme.js';
+import { buildSeed } from '../../data/seed.js';
+import { emptyAccount, emptyCatalogs, canReplaceAccount } from '../../services/accountDataService.js';
 import { on } from '../../core/events.js';
 import { DEFAULT_REMINDERS_DAYS_AHEAD } from '../../services/remindersService.js';
 import { confirmDialog } from '../../components/confirm-dialog.js';
@@ -65,7 +67,9 @@ const COLLECTION_LABELS = {
   expenseCategories: 'Categorías de gasto',
   groceryCategories: 'Categorías de mandado',
   groceryProducts: 'Productos',
-  stores: 'Tiendas',
+  storeChains: 'Cadenas',
+  storeBranches: 'Sucursales',
+  productVariants: 'Presentaciones',
   prices: 'Precios registrados',
   groceryLists: 'Listas de mandado',
   groceryListItems: 'Productos en listas',
@@ -74,6 +78,7 @@ const COLLECTION_LABELS = {
 
 export function renderSettingsModule(container, initialSection) {
   let offThemeChange = null;
+  let offSync = null;
   let sectionId = initialSection || HUB_SECTIONS[0].id;
   const root = document.createElement('div');
   root.className = 'module-view settings-hub';
@@ -93,6 +98,8 @@ export function renderSettingsModule(container, initialSection) {
   }
 
   function render({ focusNav = false } = {}) {
+    offSync?.();
+    offSync = null;
     root.innerHTML = '';
     offThemeChange?.();
     offThemeChange = null;
@@ -123,17 +130,19 @@ export function renderSettingsModule(container, initialSection) {
     layout.className = 'settings-hub__layout';
     layout.append(nav, content);
     root.append(renderHeader(), layout);
-    if (focusNav) root.querySelector('[aria-current="page"]').focus({ preventScroll: true });
+    const selected = nav.querySelector('[aria-current="page"]');
+    if (focusNav) selected.focus({ preventScroll: true });
+    if (nav.scrollWidth > nav.clientWidth) {
+      nav.scrollLeft = selected.offsetLeft - nav.offsetLeft - (nav.clientWidth - selected.offsetWidth) / 2;
+    }
   }
 
   function renderHeader() {
-    const wrap = document.createElement('div');
-    wrap.className = 'dashboard-header mb-md';
-    wrap.innerHTML = `
-      <div class="dashboard-header__eyebrow">Configuración</div>
-      <h2 class="dashboard-header__title">Ajustes de tu cuenta</h2>
-    `;
-    return wrap;
+    // El título visible es #pageTitle (barra global); aquí queda solo para lectores de pantalla.
+    const heading = document.createElement('h2');
+    heading.className = 'dashboard-header__title visually-hidden';
+    heading.textContent = 'Ajustes de tu cuenta';
+    return heading;
   }
 
   // Contenedor genérico: título de sección (eyebrow) + lista de filas agrupadas — evita que
@@ -407,12 +416,12 @@ export function renderSettingsModule(container, initialSection) {
       label,
       count: Array.isArray(data[key]) ? data[key].length : 0,
     }));
-    return { sizeKB, counts, lastUpdated: StorageService.getLastUpdated(), sync: StorageService.getSyncStatus() };
+    return { sizeKB, counts, lastUpdated: StorageService.getLastUpdated() };
   }
 
   function renderDataSection() {
-    const { sizeKB, counts, lastUpdated, sync } = storageStats();
-    const syncText = describeSync(sync).text || 'sincronizado con la nube';
+    const { sizeKB, counts, lastUpdated } = storageStats();
+
     const lastUpdatedText = lastUpdated ? formatDateTime(lastUpdated) : 'todavía no se ha guardado nada';
 
     const row = document.createElement('div');
@@ -421,7 +430,7 @@ export function renderSettingsModule(container, initialSection) {
       <span class="kpi-card__icon">${iconMarkup('bar-chart', { size: 18 })}</span>
       <span class="settings-row__body">
         <span class="settings-row__title">Uso de almacenamiento</span>
-        <span class="settings-row__subtitle">Esta cuenta · ${sizeKB} KB · ${escapeHtml(syncText)} · Último cambio: ${escapeHtml(lastUpdatedText)}</span>
+        <span class="settings-row__subtitle">Esta cuenta · ${sizeKB} KB · Último cambio: ${escapeHtml(lastUpdatedText)}</span>
       </span>
     `;
 
@@ -555,74 +564,116 @@ export function renderSettingsModule(container, initialSection) {
   }
 
   // ---------- Sincronización ----------
-  // Estado en vivo (mismo texto que el encabezado) y aviso de que limpiar los datos del navegador
-  // pierde lo que aún no se subió.
-
   function renderSyncSection() {
-    const sync = StorageService.getSyncStatus();
-    const lastUpdated = StorageService.getLastUpdated();
-    const { text, tone } = describeSync(sync, { lastUpdatedText: lastUpdated ? formatDateTime(lastUpdated) : '' });
-    const pending = sync.pendingChanges || 0;
     const row = document.createElement('div');
     row.className = 'settings-row';
     row.innerHTML = `
       <span class="kpi-card__icon">${iconMarkup('bar-chart', { size: 18 })}</span>
       <span class="settings-row__body">
-        <span class="settings-row__title">Sincronización</span>
-        <span class="settings-row__subtitle" data-sync-tone="${tone}">${escapeHtml(text || 'Sin cambios todavía')}</span>
-        <span class="settings-row__subtitle">Almacenamiento: ${StorageService.getStorageMode() === 'tables' ? 'tablas de base de datos' : 'documento en la nube'}</span>
-      </span>
-    `;
-    const warning = document.createElement('div');
-    warning.className = 'settings-row';
-    warning.innerHTML = `
-      <span class="kpi-card__icon">${iconMarkup('bell', { size: 18 })}</span>
-      <span class="settings-row__body">
-        <span class="settings-row__title">Antes de borrar los datos del navegador</span>
-        <span class="settings-row__subtitle">Tus datos viven en la nube y este dispositivo guarda una copia. Si limpias los datos del navegador con cambios sin sincronizar${pending ? ` (ahora hay ${pending})` : ''}, esos cambios se pierden. Espera a ver «Sincronizado» arriba o exporta un respaldo.</span>
-      </span>
-    `;
-    return renderSection('Sincronización', [row, warning]);
+        <strong class="settings-row__title" role="status"></strong>
+        <span class="settings-row__subtitle" data-sync-help></span>
+        <span class="settings-row__subtitle">Almacenamiento en ${StorageService.getStorageMode() === 'tables' ? 'tablas de base de datos' : 'un documento en la nube'}</span>
+      </span>`;
+    const status = row.querySelector('[role="status"]');
+    const help = row.querySelector('[data-sync-help]');
+    function update() {
+      const sync = StorageService.getSyncStatus();
+      const { text, tone } = describeSync(sync);
+      status.textContent = text || (canReplaceAccount(sync) ? 'Todo sincronizado' : 'Sin confirmación de la nube');
+      help.dataset.syncTone = tone;
+      if (canReplaceAccount(sync)) {
+        help.textContent = sync.lastSyncedAt
+          ? `Última confirmación de la nube · ${formatDateTime(sync.lastSyncedAt)}`
+          : 'No hay cambios pendientes en este dispositivo.';
+      } else if (sync.state === 'stale') {
+        help.textContent = 'Recarga esta pestaña para ver los datos actuales.';
+      } else if (sync.state === 'conflict') {
+        help.textContent = 'Revisa el conflicto desde el encabezado antes de continuar.';
+      } else {
+        help.textContent = 'Antes de borrar los datos del navegador, espera a que todo esté sincronizado o exporta un respaldo.';
+      }
+    }
+    update();
+    offSync = on('sync:status', update);
+    return renderSection('Sincronización', [row]);
   }
 
-  // ---------- Restablecer ----------
-  // Estilo danger en el texto/icono (ver settingsActionRow danger:true) — sin exagerar
-  // visualmente (no es un botón rojo enorme), la confirmación existente es la barrera real.
-
   function renderResetSection() {
-    const row = settingsActionRow({
-      icon: 'settings',
-      title: 'Borrar mis datos y cargar ejemplos',
-      subtitle: 'Reemplaza movimientos, listas, catálogos y preferencias de esta cuenta en todos tus dispositivos',
-      danger: true,
+    const preferences = settingsActionRow({
+      icon: 'settings', title: 'Restablecer preferencias',
+      subtitle: 'Vuelve a la apariencia y los recordatorios iniciales. Conserva tus datos y moneda.',
       onAction: async () => {
-        const confirmed = await confirmDialog({
-          title: '¿Reemplazar tus datos con ejemplos?',
-          message: 'Se iniciará la descarga de una copia JSON y se borrarán los datos de esta cuenta en la nube y en este dispositivo. Al volver a entrar verás los ejemplos y las preferencias iniciales; tu modo y paleta de color se conservan en este dispositivo. Para recuperar una copia anterior, cancela y elige «Importar respaldo».',
-          confirmText: 'Borrar y cargar ejemplos',
-          danger: true,
-        });
-        if (!confirmed) return;
-
-        // Red de seguridad (ver docs/decisions.md): un reset ya NO puede ser una pérdida total
-        // e irreversible — siempre queda un .json descargado con el estado justo antes de
-        // borrar, aunque un bug futuro vuelva a romper algo en el camino.
-        if (!exportBackup()) return;
-        const cleared = await StorageService.clear();
-        if (!cleared) {
-          showToast('No se pudo completar el borrado en la nube. Se conservaron tus datos en este dispositivo.', { type: 'error' });
-          return;
-        }
-        showToast('Respaldo descargado y datos restablecidos. Recargando la aplicación…');
-        // Sin esto la recarga podía servir CSS/JS viejos desde la caché del Service Worker y la
-        // app "volvía al diseño anterior" (ver js/core/app-refresh.js).
-        await refreshAppShell();
-        setTimeout(() => window.location.reload(), 900);
+        if (!await confirmDialog({
+          title: '¿Restablecer preferencias?',
+          message: `Se usará el tema del sistema, la paleta inicial y los recordatorios a ${DEFAULT_REMINDERS_DAYS_AHEAD} días. Tus registros se conservan.`,
+          confirmText: 'Restablecer',
+        })) return;
+        State.setSettings({ remindersDaysAhead: DEFAULT_REMINDERS_DAYS_AHEAD });
+        setAppearance({ mode: 'system', palette: DEFAULT_PALETTE });
+        showToast('Preferencias restablecidas');
       },
     });
-    return renderSection('Borrado de datos', [row]);
+    const available = emptyCatalogs(State.getState());
+    const examples = settingsActionRow({
+      icon: 'plus', title: 'Cargar categorías de ejemplo',
+      subtitle: available.length ? `Solo en catálogos vacíos · ${available.map(key => COLLECTION_LABELS[key]).join(', ')}`
+        : 'Todos los catálogos de categorías ya tienen registros.',
+      onAction: async () => {
+        if (!await confirmDialog({
+          title: '¿Agregar categorías de ejemplo?',
+          message: 'Solo se completarán los catálogos de categorías vacíos. No se agregarán movimientos, productos ni listas.',
+          confirmText: 'Agregar categorías',
+        })) return;
+        const seed = buildSeed();
+        emptyCatalogs(State.getState()).forEach(key => State.setCollection(key, seed[key]));
+        render();
+        showToast('Categorías agregadas');
+      },
+    });
+    examples.disabled = !available.length;
+    const erase = settingsActionRow({
+      icon: 'settings', title: 'Borrar mis registros',
+      subtitle: 'Elimina movimientos, presupuestos, listas, precios y catálogos en todos tus dispositivos. Conserva las unidades y preferencias.',
+      danger: true, onAction: async () => {
+        const ready = () => navigator.onLine !== false && canReplaceAccount(StorageService.getSyncStatus());
+        const warn = () => showToast('Necesitas conexión y tener todo sincronizado antes de borrar.', { type: 'error' });
+        if (!ready()) return warn();
+        if (!await confirmDialog({
+          title: 'Primero, guarda una copia',
+          message: 'Descarga el respaldo y verifica que se guardó. En el siguiente paso podrás cancelar o borrar tus registros de todos los dispositivos.',
+          confirmText: 'Descargar respaldo',
+        })) return;
+        const stamp = StorageService.getLastUpdated();
+        if (!exportBackup()) return;
+        if (!await confirmDialog({
+          title: '¿Borrar todos tus registros?',
+          message: 'Confirma que tienes tu respaldo. Se borrarán los movimientos, presupuestos, plantillas, listas, precios, productos, tiendas y categorías de tu cuenta. No se cargarán ejemplos.',
+          confirmText: 'Borrar mis registros', danger: true,
+        })) return;
+        if (!ready()) return warn();
+        if (stamp !== StorageService.getLastUpdated()) {
+          showToast('Tus datos cambiaron. Descarga un respaldo nuevo antes de borrar.', { type: 'error' });
+          return;
+        }
+        erase.disabled = true;
+        StorageService.importData(emptyAccount(StorageService.exportData()));
+        // State conserva el documento anterior hasta recargar. Evitar ediciones durante la subida.
+        document.getElementById('appShell').inert = true;
+        showToast('Borrando registros…');
+        const uploaded = await StorageService.flush();
+        if (!uploaded) {
+          await confirmDialog({
+            title: 'Falta sincronizar el borrado',
+            message: 'El cambio quedó en este dispositivo. Conserva el respaldo y revisa la sincronización al volver a entrar.',
+            confirmText: 'Recargar', cancelText: 'Cerrar',
+          });
+        }
+        window.location.reload();
+      },
+    });
+    return renderSection('Preferencias y registros', [preferences, examples, erase]);
   }
 
   render();
-  return () => offThemeChange?.();
+  return () => { offThemeChange?.(); offSync?.(); };
 }

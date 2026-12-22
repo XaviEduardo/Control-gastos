@@ -14,10 +14,12 @@
 
 .calendar-head {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
   gap: var(--space-md);
 }
+/* ‹ Mes Año › + Hoy en una fila (en la página o en la barra global, header-controls.js). */
+.calendar-head > .card { flex: 1 1 auto; min-width: 0; margin: 0; }
 .calendar-head__today { min-height: var(--control-height); }
 .calendar-head__today[hidden] { display: none; }
 
@@ -126,7 +128,7 @@
   gap: var(--space-sm);
   margin-bottom: var(--space-md);
 }
-.calendar-detail__head .card-title { flex: 1 1 12rem; min-width: 0; text-transform: capitalize; }
+.calendar-detail__head .card-title { flex: 1 1 12rem; min-width: 0; }
 .calendar-detail__actions { display: flex; gap: var(--space-sm); }
 .calendar-detail__actions .btn { min-height: var(--control-height); gap: var(--space-xs); }
 .calendar-detail .movement-row { flex-wrap: nowrap; gap: var(--space-sm); }
@@ -144,4 +146,64 @@
   .calendar-view .calendar-day { min-height: 92px; align-items: flex-start; padding: 8px; }
   .calendar-view .calendar-day__badges { justify-content: flex-start; }
   .calendar-detail { position: sticky; top: calc(var(--header-height) + var(--space-md)); }
+}
+
+/* Resumen del mes y acceso al siguiente día con pagos de cada tipo. */
+.calendar-view [data-status="overdue"] { --payment-color: var(--color-danger); --payment-soft: var(--color-danger-soft); }
+.calendar-view [data-status="pending"] { --payment-color: var(--color-warning); --payment-soft: var(--color-warning-soft); }
+.calendar-view [data-status="paid"] { --payment-color: var(--color-success); --payment-soft: var(--color-success-soft); }
+.calendar-payments { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-sm); }
+.calendar-payments .calendar-payment {
+  margin: 0;
+  display: grid;
+  gap: var(--space-xs);
+  align-content: start;
+  padding: var(--space-md);
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.calendar-payment:not(:disabled):hover { border-color: var(--payment-color); }
+.calendar-payments .calendar-payment:disabled { cursor: default; opacity: 1; --payment-color: var(--color-text-muted); }
+.calendar-payment__label, .calendar-payment__jump, .calendar-state {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  font-weight: var(--font-weight-medium);
+  color: var(--payment-color);
+}
+.calendar-payment strong { font-size: var(--font-size-lg); }
+.calendar-payment__jump { color: var(--color-primary); font-size: var(--font-size-xs); }
+.calendar-payment:disabled .calendar-payment__jump { color: var(--color-text-muted); }
+.calendar-view .calendar-badge[data-status] { background: var(--payment-soft); color: var(--payment-color); }
+.calendar-state { font-size: var(--font-size-xs); margin-top: var(--space-xs); }
+.calendar-detail .movement-row--paid { opacity: 1; }
+.calendar-detail__head .card-title { scroll-margin-block: calc(var(--header-height) + var(--space-lg)) 12rem; }
+.calendar-detail .movement-row__checkbox-wrap + .movement-row__icon { display: none; }
+@container calendar (max-width: 519px) {
+  .calendar-payments { gap: var(--space-xs); }
+  .calendar-payments .calendar-payment { padding: var(--space-sm); font-size: var(--font-size-xs); }
+  .calendar-payment strong { font-size: var(--font-size-sm); }
+  .calendar-view .calendar-day .calendar-badge { padding: 1px; }
+  .calendar-view .calendar-card { padding: var(--space-sm); }
+  .calendar-view .calendar-grid { gap: 2px; }
+  .calendar-view .calendar-day { min-height: 54px; padding-inline: 0; }
+  .calendar-head { gap: var(--space-xs); }
+  .calendar-head > .card { padding-inline: var(--space-xs); }
+  .calendar-head .period-nav { gap: 0; }
+  .calendar-head .period-nav__label { padding-inline: var(--space-xs); font-size: var(--font-size-sm); }
+}
+.calendar-detail { container: calendar-detail / inline-size; }
+@container calendar-detail (max-width: 400px) {
+  .calendar-detail .movement-row {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) 44px;
+    gap: var(--space-xs);
+  }
+  .calendar-detail .movement-row__body { grid-column: 2; grid-row: 1; }
+  .calendar-detail .movement-row__amount { grid-column: 2; grid-row: 2; overflow-wrap: anywhere; white-space: normal; }
+  .calendar-detail .movement-row > :last-child { grid-column: 3; grid-row: 1 / 3; }
+  .calendar-detail .movement-row > :first-child { grid-column: 1; grid-row: 1 / 3; }
 }

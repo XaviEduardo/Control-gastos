@@ -1,4 +1,4 @@
-// La comparación incluye la lista completa. Solo se pueden aplicar sugerencias a pendientes.
+// En listas abiertas se puede comparar solo lo que falta o volver a cotizar toda la lista.
 import State from '../../core/state.js';
 import ProductRepository from '../grocery/product.repository.js';
 import ProductVariantRepository from '../grocery/product-variant.repository.js';
@@ -8,9 +8,10 @@ import StoreBranchRepository from '../stores/store-branch.repository.js';
 import { compareListAcrossStores } from '../../services/comparisonService.js';
 import { updateListItem } from '../../services/groceryListBuilderService.js';
 import { renderEmptyState } from '../../components/empty-state.js';
+import { openModal } from '../../components/modal.js';
 import { showToast } from '../../components/toast.js';
 import { iconMarkup } from '../../components/icons.js';
-import { formatMoney, roundMoney } from '../../core/currency.js';
+import { formatMoney } from '../../core/currency.js';
 import { formatDateShort } from '../../core/dates.js';
 import { escapeHtml } from '../../core/validators.js';
 import { branchLabel, historyPath, priceAge, quantityLabel } from './comparison-format.js';
@@ -40,6 +41,8 @@ export function renderLevelTwo(state, onChange) {
     || lists.find(l => l.id === State.getSettings().selectedGroceryListId && l.status === 'open')
     || lists[0];
   state.listId = selected.id;
+  if (selected.status !== 'open') state.scope = 'all';
+  const result = compareListAcrossStores(selected.id, { scope: state.scope });
   // La fecha queda fuera del select angosto. En listas homónimas también va primero en la opción.
   const names = new Map();
   for (const list of lists) names.set(list.name, (names.get(list.name) || 0) + 1);
@@ -55,7 +58,19 @@ export function renderLevelTwo(state, onChange) {
         </select>
       </label>
       <a class="btn btn--ghost" href="#/mandado/lista">${iconMarkup('cart', { size: 17 })} Abrir lista</a>
+      ${selected.status === 'open' && result.listItemCount ? `
+        <div class="filter-switch cmp-scope" role="group" aria-label="Productos a comparar">
+          <button type="button" class="filter-switch__button" data-scope="pending" aria-pressed="${state.scope === 'pending'}">Solo pendientes (${result.pendingCount})</button>
+          <button type="button" class="filter-switch__button" data-scope="all" aria-pressed="${state.scope === 'all'}">Lista completa (${result.listItemCount})</button>
+        </div>` : ''}
     </div>`;
+  for (const button of view.querySelectorAll('[data-scope]')) {
+    button.addEventListener('click', () => {
+      if (state.scope === button.dataset.scope) return;
+      state.scope = button.dataset.scope;
+      onChange(`[data-scope="${state.scope}"]`);
+    });
+  }
   const select = view.querySelector('select');
   select.value = selected.id;
   select.addEventListener('change', () => {
@@ -68,9 +83,11 @@ export function renderLevelTwo(state, onChange) {
     }
   });
 
-  const result = compareListAcrossStores(selected.id);
   if (!result.totalItemCount) {
-    view.appendChild(renderEmptyState({
+    view.appendChild(renderEmptyState(result.listItemCount ? {
+      iconMarkup: 'check', title: 'Ya compraste todo',
+      message: 'Elige «Lista completa» para comparar los precios de todos los productos.',
+    } : {
       iconMarkup: 'cart', title: 'Esta lista está vacía',
       message: selected.status === 'open' ? 'Abre la lista para agregar productos.' : 'Elige otra lista para comparar precios.',
     }));
@@ -84,24 +101,36 @@ export function renderLevelTwo(state, onChange) {
     }));
     return view;
   }
-  if (result.comparableCount) view.appendChild(renderSavingsSummary(result));
+  if (result.comparableCount) view.appendChild(renderSavingsSummary(result, state.scope));
   if (result.unavailableItems.length) view.appendChild(renderMissing(result));
   if (result.comparableCount) {
     const columns = document.createElement('div');
     columns.className = 'cmp-columns';
-    columns.append(renderStoreTotals(result), renderOptimizedCart(result, selected));
+    const plan = renderOptimizedCart(result, selected);
+    columns.append(plan, renderStoreTotals(result));
+    const jump = document.createElement('button');
+    jump.type = 'button';
+    jump.className = 'btn btn--secondary cmp-show-plan';
+    jump.textContent = 'Ver plan de compra';
+    jump.addEventListener('click', () => {
+      plan.querySelectorAll('details').forEach(group => { group.open = true; });
+      plan.querySelector('.section-title').focus({ preventScroll: true });
+      plan.scrollIntoView?.({ block: 'start' });
+    });
+    view.querySelector('.cmp-summary').appendChild(jump);
     view.appendChild(columns);
   }
   return view;
 }
 
-function renderSavingsSummary(result) {
+function renderSavingsSummary(result, scope) {
   const { bestSingleStoreFullCoverage: single, optimizedByStore, comparableCount, totalItemCount } = result;
   const partial = comparableCount < totalItemCount;
   const wrap = document.createElement('section');
   wrap.className = 'card cmp-summary';
   wrap.innerHTML = `
-    <h2 class="card-title">Productos con precio · ${comparableCount} de ${totalItemCount}</h2>
+    <h2 class="card-title">${scope === 'pending' ? 'Pendientes' : 'Productos'} con precio · ${comparableCount} de ${totalItemCount}</h2>
+    ${totalItemCount > result.pendingCount ? '<p class="cmp-note">Incluye lo comprado a los últimos precios registrados. El total puede diferir de lo que pagaste.</p>' : ''}
     <div class="cmp-metrics">
       <div>
         <span>${partial ? 'Subtotal' : 'Total'} al mejor precio</span>
@@ -164,23 +193,61 @@ function renderStoreTotals(result) {
   return wrap;
 }
 
+function planText(result, list) {
+  const lines = [list.name, result.totalItemCount < result.listItemCount ? 'Solo pendientes' : 'Lista completa'];
+  for (const { store, entries, total } of result.optimizedByStore) {
+    lines.push('', `${branchLabel(store)} · ${formatMoney(total)}`);
+    entries.forEach(({ item, cost }) => lines.push(
+      `${item.purchased ? '✓' : '□'} ${itemName(item)} · ${quantityLabel(item)} · ${formatMoney(cost)}`,
+    ));
+  }
+  if (result.unavailableItems.length) {
+    lines.push('', 'Sin precio · fuera del cálculo');
+    for (const item of result.unavailableItems) {
+      lines.push(`${item.purchased ? '✓' : '□'} ${itemName(item)} · ${quantityLabel(item)}`);
+    }
+  }
+  lines.push('', `${result.unavailableItems.length ? 'Subtotal' : 'Total'} estimado · ${formatMoney(result.optimizedTotal)}`);
+  return lines.join('\n');
+}
+
+async function copyPlan(result, list) {
+  const text = planText(result, list);
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast('Plan de compra copiado');
+  } catch {
+    // Algunos navegadores no permiten copiar automáticamente.
+    const field = document.createElement('textarea');
+    field.readOnly = true;
+    field.rows = 10;
+    field.value = text;
+    field.setAttribute('aria-label', 'Plan de compra para copiar');
+    openModal({ title: 'Selecciona y copia el plan', content: field, variant: 'compact' });
+    field.focus();
+    field.select?.();
+  }
+}
+
 function renderOptimizedCart(result, list) {
   const wrap = document.createElement('section');
-  wrap.className = 'card cmp-section';
-  wrap.innerHTML = `<h2 class="section-title">Dónde comprar cada producto</h2>
+  wrap.className = 'card cmp-section cmp-plan';
+  wrap.innerHTML = `<div class="cmp-heading">
+      <h2 class="section-title" tabindex="-1">Plan de compra</h2>
+      <button type="button" class="btn btn--ghost" data-copy-plan>Copiar plan</button>
+    </div>
     <p class="cmp-note">${list.status === 'closed'
       ? 'Lista terminada. Los importes son estimaciones con los últimos precios.'
       : 'Elige una sucursal para actualizar el precio estimado de un producto pendiente.'}</p>`;
-  for (const { store, count, total } of result.optimizedByStore) {
+  wrap.querySelector('[data-copy-plan]').addEventListener('click', () => copyPlan(result, list));
+  for (const { store, count, total, entries } of result.optimizedByStore) {
     const group = document.createElement('details');
     group.className = 'cmp-cart';
-    group.open = result.optimizedByStore.length === 1;
+    group.open = result.optimizedByStore.length <= 3;
     group.innerHTML = `
       <summary><span>${escapeHtml(branchLabel(store))} (${count})</span><strong>${formatMoney(total)}</strong></summary>`;
     const items = document.createElement('ul');
-    for (const entry of result.optimized) {
-      if (entry.store.id === store.id) items.appendChild(renderSuggestion(entry, list));
-    }
+    for (const entry of entries) items.appendChild(renderSuggestion(entry, list));
     group.appendChild(items);
     wrap.appendChild(group);
   }
@@ -195,7 +262,7 @@ function renderSuggestion(entry, list) {
   row.innerHTML = `
     <div class="cmp-row">
       <div><strong>${escapeHtml(name)}</strong>
-        <span class="cmp-note">${escapeHtml(quantityLabel(item))} · ${priceAge(priceEntry.date)}</span>
+        <span class="cmp-note">${escapeHtml(quantityLabel(item))}${item.purchased ? ' · Comprado' : ''}${priceAge(priceEntry.date)}</span>
       </div>
       <strong class="cmp-amount">${formatMoney(cost)}</strong>
     </div>`;
@@ -203,7 +270,7 @@ function renderSuggestion(entry, list) {
 
   const currentId = item.selectedBranchId || item.selectedStoreId;
   const branch = StoreBranchRepository.getById(currentId);
-  const estimate = roundMoney(entry.pricePerItemUnit);
+  const estimate = entry.pricePerItemUnit;
   const assigned = currentId === store.id && item.estimatedPrice === estimate;
   const status = document.createElement('span');
   status.className = 'cmp-note';

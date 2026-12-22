@@ -1,6 +1,7 @@
 import { MONTH_NAMES } from '../core/dates.js';
 import { generateId } from '../core/id.js';
 import { iconMarkup } from './icons.js';
+import { DISMISS_EVENT } from './header-controls.js';
 
 /** Navegación reutilizable de mes/año (V2-8: ver docs/v2-roadmap.md — "problema específico
  * mes/año en mobile"). [‹] anterior · etiqueta compacta "Mes Año" (tocar para elegir mes/año
@@ -72,6 +73,17 @@ export function renderMonthYearNav({ month, year, onChange }) {
     if (Number.isInteger(parsed)) emit(Number(monthSelect.value), parsed);
   });
 
+  // En la barra global (header-controls.js) el selector es un desplegable: clic fuera o Escape lo cierran.
+  wrap.addEventListener(DISMISS_EVENT, () => {
+    jump.classList.add('hidden');
+    label.setAttribute('aria-expanded', 'false');
+  });
+  jump.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    jump.classList.add('hidden');
+    label.setAttribute('aria-expanded', 'false');
+    label.focus({ preventScroll: true });
+  });
   nav.append(prevBtn, label, nextBtn);
   wrap.append(nav, jump);
   return wrap;

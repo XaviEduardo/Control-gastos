@@ -3,10 +3,11 @@ import BudgetRepository from './budget.repository.js';
 import { createCategoryRepository } from '../shared/category-repository.js';
 import { periodEntryDate } from '../../services/periodViewService.js';
 import { sortByUsage, budgetProgress, countBudgetStatuses, budgetTotals } from '../../services/budgetService.js';
-import { planIncome, suggestFromHistory, splitByPercent, percentTotal, planTotals, budgetEditorRows } from '../../services/budgetPlanService.js';
+import { monthOutlook, simulatePurchase, planIncome, suggestFromHistory, splitByPercent, percentTotal, planTotals, budgetEditorRows } from '../../services/budgetPlanService.js';
 import { openMovementForm } from '../shared/movement-form.js';
 import { renderBudgetMeter, renderBudgetPlaceholder } from '../../components/budget-meter.js';
 import { iconMarkup } from '../../components/icons.js';
+import { setHeaderControls } from '../../components/header-controls.js';
 import { formatMoney } from '../../core/currency.js';
 import { renderEmptyState } from '../../components/empty-state.js';
 import { openModal } from '../../components/modal.js';
@@ -23,6 +24,7 @@ export function renderBudgetModule(container) {
   container.appendChild(root);
 
   let mode = BudgetRepository.list().length ? 'track' : 'plan';
+  let modesEl = null;
 
   function currentPeriods() {
     const settings = State.getSettings();
@@ -61,15 +63,20 @@ export function renderBudgetModule(container) {
       button.addEventListener('click', () => {
         mode = id;
         render();
-        root.querySelector(`[data-budget-mode="${id}"]`)?.focus({ preventScroll: true });
+        modesEl?.querySelector(`[data-budget-mode="${id}"]`)?.focus({ preventScroll: true });
       });
       modes.appendChild(button);
     }
     root.appendChild(modes);
+    // Seguimiento/Planificar sube a la barra global cuando hay espacio (header-controls.js).
+    modesEl = modes;
+    setHeaderControls(modes, { root });
     if (mode === 'plan') {
       if (!allocated.length) root.appendChild(renderWelcome(month));
       root.appendChild(renderCategoryBudgets(month));
     } else {
+      const outlook = monthOutlook(month);
+      if (outlook) root.appendChild(renderOutlook(outlook, allocated));
       root.appendChild(renderOverview(allocated));
     }
 
@@ -136,10 +143,7 @@ export function renderBudgetModule(container) {
     const wrap = document.createElement('section');
     wrap.className = 'pv-head';
     wrap.innerHTML = `
-      <div class="pv-head__titles">
-        <div class="dashboard-header__eyebrow">Finanzas</div>
-        <h2 class="dashboard-header__title">Presupuesto</h2>
-      </div>
+      <h2 class="dashboard-header__title visually-hidden">Presupuesto</h2>
       <nav class="pv-periodlinks" aria-label="Periodos que se están midiendo">
         <a class="chip" href="#/mes">${iconMarkup('calendar', { size: 14 })}Mes · ${MONTH_NAMES[month.date.getMonth()]} ${month.date.getFullYear()}</a>
         <a class="chip" href="#/semana">${iconMarkup('calendar', { size: 14 })}Semana · ${formatDateShort(startOfWeek(week.date))} – ${formatDateShort(endOfWeek(week.date))}</a>
@@ -147,7 +151,76 @@ export function renderBudgetModule(container) {
     return wrap;
   }
 
-  // Resumen: cuántos límites están dentro / cerca / excedidos y el total presupuestado vs gastado.
+  function renderOutlook(outlook, entries) {
+    const { balance, atLimit, margin, daily } = outlook;
+    const card = document.createElement('section');
+    card.className = 'card pv-card pv-outlook';
+    const note = margin === null ? 'Define un límite mensual para calcular cuánto puedes gastar al día.'
+      : margin < 0 ? `Superas el límite mensual por ${formatMoney(-margin)}.`
+      : margin === 0 ? 'Ya alcanzaste el límite mensual.'
+      : `Margen del presupuesto · ${formatMoney(daily)} al día para el resto del mes.`;
+    card.innerHTML = `
+      <div><h3 class="pv-card__title">Saldo previsto al cierre</h3>
+        ${balance === null ? '<p>Agrega los ingresos del mes para calcular el saldo.</p>' : `
+          <strong class="pv-outlook__value">${formatMoney(balance)}</strong>
+          <p class="text-secondary">Incluye los movimientos programados del mes.</p>`}
+      </div>
+      <div>${atLimit !== null ? `<p>Si gastas hasta tu límite, cerrarías con <strong>${formatMoney(atLimit)}</strong>.</p>` : ''}
+        <p class="text-secondary">${note}</p></div>`;
+    card.appendChild(renderSimulator(outlook, entries));
+    return card;
+  }
+
+  function renderSimulator(outlook, entries) {
+    const box = document.createElement('details');
+    box.className = 'pv-simulator';
+    const categories = expenseCategoryRepo.list({ includeInactive: false });
+    box.innerHTML = `
+      <summary>Simular una compra</summary>
+      <p class="text-secondary">Calcula el impacto de un gasto adicional sin registrarlo.</p>
+      <div class="pv-simulator__fields">
+        <label>Monto de la compra
+          <input type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="0.00">
+        </label>
+        ${categories.length ? `<label>Categoría (opcional)
+          <select><option value="">Solo el mes</option>
+            ${categories.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`).join('')}
+          </select></label>` : ''}
+      </div>
+      <div class="pv-simulator__result" role="status" aria-atomic="true"></div>`;
+    const input = box.querySelector('input');
+    const category = box.querySelector('select');
+    const result = box.querySelector('[role="status"]');
+    function update() {
+      result.replaceChildren();
+      if (!input.value && !input.validity?.badInput) {
+        input.removeAttribute('aria-invalid');
+        return;
+      }
+      const simulation = simulatePurchase(outlook, input.value, entries, category?.value);
+      input.setAttribute('aria-invalid', String(!simulation));
+      if (!simulation) {
+        result.textContent = 'Ingresa un monto positivo con hasta dos decimales.';
+        return;
+      }
+      const line = (label, value, alert) => {
+        const row = document.createElement('p');
+        row.innerHTML = `<span>${escapeHtml(label)}</span><strong${alert ? ' class="pv-simulator__alert"' : ''}>${escapeHtml(value)}</strong>`;
+        result.appendChild(row);
+      };
+      if (simulation.balance !== null) line('Saldo al cierre', formatMoney(simulation.balance), simulation.balance < 0);
+      for (const { label, remaining } of simulation.limits) {
+        line(label, remaining < 0 ? `Excedido por ${formatMoney(-remaining)}` : `Quedarían ${formatMoney(remaining)}`, remaining < 0);
+      }
+      if (simulation.balance === null && !simulation.limits.length) {
+        result.textContent = 'Registra ingresos o define un límite mensual para ver el impacto.';
+      }
+    }
+    input.addEventListener('input', update);
+    category?.addEventListener('change', update);
+    return box;
+  }
+
   function renderOverview(entries) {
     const card = document.createElement('section');
     card.className = 'card pv-card pv-overview';

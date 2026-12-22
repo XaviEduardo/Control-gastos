@@ -24,3 +24,24 @@
 .overview-reports .overview-prices .flex { min-width: 0; }
 .overview-reports .overview-prices select { max-width: 100%; }
 .overview-reports .overview-filters label { font-size: var(--font-size-sm); }
+
+.reports-changes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: var(--space-md);
+  font-size: var(--font-size-sm);
+}
+.reports-changes h3 { font-size: var(--font-size-md); }
+.reports-changes__lead { margin-top: var(--space-sm); font-size: var(--font-size-xl); font-weight: var(--font-weight-bold); }
+.reports-changes ul { list-style: none; padding: 0; margin-top: var(--space-xs); }
+.reports-changes li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  border-top: 1px solid var(--color-border);
+  padding-block: var(--space-sm);
+}
+.reports-changes small { display: block; font-size: var(--font-size-xs); color: var(--color-text-secondary); }
+.reports-changes summary { min-height: var(--control-height); padding-block: 12px; color: var(--color-primary); cursor: pointer; }

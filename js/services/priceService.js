@@ -2,8 +2,8 @@
 // entre presentaciones distintas sin mezclar dimensiones incompatibles (kg/g vs L/ml vs
 // piezas vs paquetes). Usado por el historial de precios y, más adelante, el comparador.
 
-import { formatMoney } from '../core/currency.js';
-import { parseFlexibleDate } from '../core/dates.js';
+import { formatMoney, roundMoney } from '../core/currency.js';
+import { parseFlexibleDate, toISODate } from '../core/dates.js';
 import VariantRepository from '../modules/grocery/product-variant.repository.js';
 import { getUnit } from './unitService.js';
 
@@ -104,11 +104,30 @@ export function priceSeries(rows) {
       max = Math.max(amount, max);
       total += amount;
     }
-    const previous = group.points.find(p => p !== current && p.branch === current.branch &&
-      p.row.productVariantId === current.row.productVariantId);
+    const previous = current.branch && current.row.productVariantId && group.points.find(p =>
+      p !== current && p.branch === current.branch && p.row.productVariantId === current.row.productVariantId);
     const change = previous ? current.amount / previous.amount - 1 : null;
-    return { ...group, current, min, max, average: total / group.points.length, change };
+    return { ...group, current, previous, min, max, average: total / group.points.length, change };
   });
+}
+
+// Solo se recomienda una alternativa reciente para la misma presentación.
+// Una captura posterior de otra marca en la misma sucursal no la sustituye.
+export function priceOpportunity(group, activeBranches) {
+  const { current, points } = group;
+  const today = toISODate(new Date());
+  const eligible = p => activeBranches.has(p.branch) && p.row.date <= today &&
+    priceFreshness(p.row.date).days <= 30;
+  if (!current.row.productVariantId || !eligible(current)) return null;
+  const seen = new Set([current.branch]);
+  let best = current;
+  for (const p of points) {
+    if (seen.has(p.branch) || p.row.productVariantId !== current.row.productVariantId || !eligible(p)) continue;
+    seen.add(p.branch);
+    if (p.amount < best.amount) best = p;
+  }
+  const savings = roundMoney(current.amount - best.amount);
+  return savings > 0 ? { best, savings } : null;
 }
 
 // Un precio antiguo sin presentación solo puede atribuirse si el producto tiene

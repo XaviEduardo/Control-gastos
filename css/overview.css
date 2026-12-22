@@ -39,6 +39,8 @@
 .overview .period-nav__label { min-height: var(--control-height); }
 .overview .period-nav__jump { margin-top: var(--space-sm); }
 .overview .period-nav__jump :is(input, select) { min-width: 0; flex: 1 1 90px; }
+/* El año (4 cifras) no necesita medio renglón: el espacio va al mes, que no se recorta ("Diciembr"). */
+.overview .period-nav__jump input { flex: 0 1 5.5em; }
 .overview-link, .overview summary {
   min-height: var(--control-height);
   color: var(--color-primary);
@@ -185,3 +187,16 @@
 .overview-start .btn { background: rgb(255 255 255 / 13%); border-color: rgb(255 255 255 / 42%); color: white; }
 .overview-start .btn:hover { background: rgb(255 255 255 / 21%); }
 .overview-start .btn:focus-visible { outline-color: white; }
+
+.overview-advice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  min-height: var(--control-height);
+  border-top: 1px solid rgb(255 255 255 / 30%);
+  color: white;
+  font-size: var(--font-size-sm);
+}
+.overview-advice:hover { color: white; text-decoration: underline; }
+.overview-advice svg { flex-shrink: 0; }

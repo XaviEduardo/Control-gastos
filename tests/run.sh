@@ -16,7 +16,7 @@
 #
 # Suites: finance-recurrence (TZ: America/New_York, America/Mexico_City, UTC, Australia/Sydney),
 #   movement-series (mismas TZ), movements-view (mismas TZ), migration-v8, settings-units-products, import-document, grocery-catalog, grocery-builder-shopping,
-#   grocery-builder-shopping-ui, ui-components, period-views (Mexico_City, UTC), budget-plan (Mexico_City, UTC), theme, sync-storage, table-mapping, table-backend,
+#   grocery-builder-shopping-ui, ui-components, period-views (Mexico_City, UTC), header-controls, budget-plan (Mexico_City, UTC), theme, sync-storage, table-mapping, table-backend,
 #   table-storage, migrate-to-tables, auth-sw,
 #   palettes-contrast (python3, lee css/), check-static (tests/check-static.sh).
 # Variables: JSC=<ruta de jsc> para sobreescribir; VERBOSE=1 imprime la salida completa de cada suite.
@@ -45,6 +45,8 @@ grocery-builder-shopping|.|grocery-builder-shopping.mjs|-
 grocery-builder-shopping-ui|.|grocery-builder-shopping-ui.mjs|-
 ui-components|.|ui-components.mjs|-
 period-views|.|period-views.mjs|America/Mexico_City UTC
+header-controls|.|header-controls.mjs|-
+calendar-payments|.|calendar-payments.mjs|-
 budget-plan|.|budget-plan.mjs|America/Mexico_City UTC
 theme|theme|theme.mjs|-
 sync-storage|sync|sync-storage.mjs|-

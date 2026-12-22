@@ -1,5 +1,5 @@
 // Vista "Movimientos": ingresos y gastos del periodo en una sola lista (V2-8), pensada para el
-// uso diario en móvil y laptop. Arriba: alta rápida, periodo (Semana/Mes/Año con ‹ ›) y resumen
+// uso diario en móvil y laptop. Arriba: periodo (Semana/Mes/Año con ‹ ›) y resumen
 // (ingresos, gastos, balance). Filtros con chips (tipo), categoría y búsqueda en vivo. La lista
 // se agrupa por día con subtotal; cada fila tiene un menú ⋮ con texto (editar, duplicar,
 // marcar pagado/pendiente, eliminar con deshacer).
@@ -9,13 +9,16 @@
 // escribe a través de los MISMOS repositorios que Ingresos/Gastos; esas pantallas siguen
 // existiendo para la gestión avanzada (enlaces al final).
 
-import { on } from '../../core/events.js';
 import { renderEmptyState } from '../../components/empty-state.js';
 import { createActionMenu, ensureActionMenuOutsideClick } from '../../components/action-menu.js';
 import { confirmDialog } from '../../components/confirm-dialog.js';
 import { showToast } from '../../components/toast.js';
 import { iconMarkup } from '../../components/icons.js';
 import { openMovementForm } from '../shared/movement-form.js';
+import { setQuickAddContext, clearQuickAddContext } from '../../components/quick-add.js';
+import {
+  setHeaderControls, clearHeaderControls, headerControlsInHeader, DISMISS_EVENT,
+} from '../../components/header-controls.js';
 import { createCategoryRepository } from '../shared/category-repository.js';
 import IncomeRepository from '../income/income.repository.js';
 import ExpenseRepository from '../expenses/expense.repository.js';
@@ -28,6 +31,7 @@ import {
   PERIOD_TYPES, listMovements, shiftPeriod, periodLabel, isCurrentPeriod,
 } from '../../services/movementsViewService.js';
 import { escapeHtml } from '../../core/validators.js';
+import { generateId } from '../../core/id.js';
 
 const incomeTypeRepo = createCategoryRepository('incomeTypes');
 const expenseCategoryRepo = createCategoryRepository('expenseCategories');
@@ -68,44 +72,36 @@ export function renderMovementsModule(container) {
   root.className = 'module-view movements';
   container.appendChild(root);
 
+  // Periodo + filtros: suben a la barra global cuando hay espacio (header-controls.js).
+  let controls = null;
+
   // ---------- Estructura (una vez); los resultados se repintan sin perder el foco ----------
   function render() {
     root.innerHTML = '';
     const results = document.createElement('div');
     results.className = 'movements-results';
     results.dataset.results = '1';
-    root.append(renderHeader(), renderToolbar(), results, renderManageLinks());
+    controls = renderToolbar();
+    root.append(renderHeader(), controls, results, renderManageLinks());
     refresh();
+    setHeaderControls(controls, { root });
   }
 
+  // Título y alta rápida viven en la barra global (#pageTitle, "+ Gasto"/"+ Ingreso"): aquí
+  // el h2 queda solo para lectores de pantalla y la vista registra su contexto de alta.
   function renderHeader() {
-    const wrap = document.createElement('div');
-    wrap.className = 'movements-header';
-    wrap.innerHTML = '<div><div class="dashboard-header__eyebrow">Finanzas</div><h2 class="dashboard-header__title">Movimientos</h2></div>';
-    const actions = document.createElement('div');
-    actions.className = 'movements-header__actions';
-    actions.append(createAddButton('income', 'Ingreso'), createAddButton('expense', 'Gasto'));
-    wrap.appendChild(actions);
-    return wrap;
+    const heading = document.createElement('h2');
+    heading.className = 'dashboard-header__title visually-hidden';
+    heading.textContent = 'Movimientos';
+    return heading;
   }
 
-  function createAddButton(type, label) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = `btn ${type === 'expense' ? 'btn--primary' : 'btn--secondary'}`;
-    button.dataset.addMovement = type;
-    button.innerHTML = `${iconMarkup('plus', { size: 16 })}${label}`;
-    button.setAttribute('aria-label', `Agregar ${label.toLowerCase()}`);
-    button.addEventListener('click', () => openMovementForm({
-      type,
-      defaultDate: periodEntryDate({ type: view.period.type, date: parseISODate(view.period.date) }),
-      quick: true,
-      onSaved: () => {
-        refreshAfterAdd(type);
-        root.querySelector(`[data-add-movement="${type}"]`)?.focus({ preventScroll: true });
-      },
-    }));
-    return button;
+  function openAdd(type) {
+    openMovementForm({ type, quick: true, defaultDate: periodDefaultDate(), onSaved: () => refreshAfterAdd(type) });
+  }
+
+  function periodDefaultDate() {
+    return periodEntryDate({ type: view.period.type, date: parseISODate(view.period.date) });
   }
 
   // Tras un alta se quitan los filtros que pueden ocultar el movimiento nuevo.
@@ -212,18 +208,31 @@ export function renderMovementsModule(container) {
     category.addEventListener('change', () => { view.categoryId = category.value || 'all'; refresh(); });
     fillCategorySelect(category);
 
+    // En móvil despliega búsqueda y categoría; en la barra global abre el panel de filtros
+    // (tipo, búsqueda, categoría) e indica cuántos hay activos.
+    const panelId = `movements-filters-${generateId()}`;
     const more = document.createElement('button');
     more.type = 'button';
     more.className = 'movements-more';
-    more.textContent = 'Buscar y filtrar';
+    more.setAttribute('aria-controls', panelId);
+    more.innerHTML = `<span class="movements-more__page">Buscar y filtrar</span><span class="movements-more__header">${iconMarkup('filter', { size: 16 })}Filtros</span><span class="movements-more__count" data-filter-count hidden></span>`;
     more.setAttribute('aria-expanded', String(Boolean(view.search || view.categoryId !== 'all')));
     more.addEventListener('click', () => {
       const expanding = more.getAttribute('aria-expanded') !== 'true';
       more.setAttribute('aria-expanded', String(expanding));
       if (expanding) search.focus();
     });
-    filters.append(kinds, more, search, category);
+    const panel = document.createElement('div');
+    panel.className = 'movements-filters__panel';
+    panel.id = panelId;
+    panel.append(kinds, search, category);
+    filters.append(more, panel);
     bar.append(periodRow, filters);
+    bar.addEventListener(DISMISS_EVENT, (event) => {
+      const restore = event.reason === 'escape' && more.getAttribute('aria-expanded') === 'true' && panel.contains(document.activeElement);
+      more.setAttribute('aria-expanded', String(!headerControlsInHeader(bar) && Boolean(view.search || view.categoryId !== 'all')));
+      if (restore && headerControlsInHeader(bar)) more.focus({ preventScroll: true });
+    });
     return bar;
   }
 
@@ -247,10 +256,17 @@ export function renderMovementsModule(container) {
   }
 
   function refreshPeriodNav() {
-    const label = root.querySelector('[data-period-label]');
+    if (!controls) return;
+    const label = controls.querySelector('[data-period-label]');
     if (label) label.textContent = periodLabel(view.period);
-    const today = root.querySelector('[data-period-today]');
+    const today = controls.querySelector('[data-period-today]');
     if (today) today.hidden = isCurrentPeriod(view.period);
+    const active = [view.kind !== 'all', view.categoryId !== 'all', Boolean(view.search)].filter(Boolean).length;
+    const count = controls.querySelector('[data-filter-count]');
+    if (count) {
+      count.hidden = !active;
+      count.innerHTML = active ? `${active}<span class="visually-hidden"> ${active === 1 ? 'filtro activo' : 'filtros activos'}</span>` : '';
+    }
   }
 
   // ---------- Resultados: resumen + días ----------
@@ -276,7 +292,7 @@ export function renderMovementsModule(container) {
     view.categoryId = 'all';
     view.search = '';
     render();
-    root.querySelector('[data-filter="all"]')?.focus();
+    (headerControlsInHeader(controls) ? controls.querySelector('.movements-more') : controls.querySelector('[data-filter="all"]'))?.focus();
   }
 
   function renderSummary(summary, filtered) {
@@ -314,7 +330,7 @@ export function renderMovementsModule(container) {
         title: 'Todavía no tienes movimientos',
         message: 'Registra tu primer gasto o ingreso; tarda unos segundos.',
         actionLabel: 'Registrar gasto',
-        onAction: () => root.querySelector('[data-add-movement="expense"]')?.click(),
+        onAction: () => openAdd('expense'),
       });
       return empty;
     }
@@ -422,6 +438,16 @@ export function renderMovementsModule(container) {
     const isIncome = kind === 'income';
     const actions = [
       { label: 'Editar', onClick: () => openMovementForm({ type: kind, existing: currentRow(item) || row, onSaved: refresh }) },
+      { label: 'Repetir hoy…', onClick: () => openMovementForm({
+        type: kind, repeatFrom: currentRow(item) || row,
+        onSaved: (date) => {
+          view.period.date = date;
+          view.search = '';
+          view.categoryId = 'all';
+          view.kind = 'all';
+          render();
+        },
+      }) },
       { label: 'Duplicar', onClick: () => duplicateMovement(item) },
     ];
     if (!isIncome) {
@@ -513,6 +539,6 @@ export function renderMovementsModule(container) {
   }
 
   render();
-  const offQuick = on('expense:quick-added', () => refreshAfterAdd('expense'));
-  return () => { offQuick?.(); };
+  setQuickAddContext({ root, defaultDate: periodDefaultDate, onSaved: refreshAfterAdd });
+  return () => { clearQuickAddContext(root); clearHeaderControls(root); };
 }

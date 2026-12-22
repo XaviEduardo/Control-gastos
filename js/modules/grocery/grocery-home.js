@@ -2,7 +2,7 @@ import State from '../../core/state.js';
 import { formatMoney } from '../../core/currency.js';
 import { escapeHtml } from '../../core/validators.js';
 import { iconMarkup } from '../../components/icons.js';
-import { ensureOpenList, shoppingProgress } from '../../services/groceryListBuilderService.js';
+import { ensureOpenList, shoppingProgress, hasCatalog } from '../../services/groceryListBuilderService.js';
 
 const tools = [
   ['productos', 'box', 'Catálogo de productos', 'Configuración · Registrar y editar'],
@@ -19,9 +19,11 @@ export function renderGroceryHome(container) {
   const root = document.createElement('div');
   root.className = 'module-view grocery-home';
   const hasItems = progress.total > 0;
+  const needsCatalog = !hasItems && !hasCatalog();
   const title = list ? list.name : '¿Qué necesitas comprar?';
   const status = hasItems
     ? `${progress.purchased} de ${progress.total} ${progress.total === 1 ? 'producto' : 'productos'} en el carrito`
+    : needsCatalog ? 'Registra o activa productos en el catálogo. Después podrás elegir cuáles llevar.'
     : 'Elige del catálogo los productos que necesitas.';
   const openList = `<a class="btn" href="#/mandado/lista" data-current-list>${progress.pending ? 'Continuar compra' : 'Revisar compra'}</a>`;
   root.innerHTML = `
@@ -31,13 +33,15 @@ export function renderGroceryHome(container) {
         <p>${status}</p>
         ${hasItems ? `<progress aria-label="Productos en el carrito" max="${progress.total}" value="${progress.purchased}"></progress>
           <div class="grocery-home__totals">
-            <span>Estimado <strong>${escapeHtml(formatMoney(progress.estimatedTotal))}</strong></span>
-            <span>Con precio registrado <strong>${escapeHtml(formatMoney(progress.realTotal))}</strong></span>
-          </div>` : ''}
+            <span>${progress.unpriced ? 'Lista parcial' : 'Lista estimada'} <strong>${escapeHtml(formatMoney(progress.estimatedTotal))}</strong></span>
+            <span>${progress.cartUnpriced ? 'Carrito parcial' : progress.cartMissingPrices ? 'Carrito estimado' : 'En el carrito'} <strong>${escapeHtml(formatMoney(progress.cartTotal))}</strong></span>
+          </div>
+          ${progress.unpriced ? `<small>${progress.unpriced} sin precio en la lista</small>` : ''}` : ''}
       </div>
       <div class="grocery-home__actions">
         ${hasItems ? openList : ''}
-        <a class="btn" href="#/mandado/armar">Elegir productos</a>
+        ${needsCatalog ? '<a class="btn" href="#/mandado/productos">Abrir catálogo</a>'
+          : '<a class="btn" href="#/mandado/armar">Elegir productos</a>'}
         <a class="btn" href="#/mandado/listas">Mis listas</a>
       </div>
     </section>
