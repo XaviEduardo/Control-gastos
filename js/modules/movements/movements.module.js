@@ -21,7 +21,8 @@ import IncomeRepository from '../income/income.repository.js';
 import ExpenseRepository from '../expenses/expense.repository.js';
 import ExpensePaymentRepository from '../expenses/expense-payment.repository.js';
 import { formatMoney } from '../../core/currency.js';
-import { toISODate, formatDateShort } from '../../core/dates.js';
+import { toISODate, formatDateShort, parseISODate } from '../../core/dates.js';
+import { periodEntryDate } from '../../services/periodViewService.js';
 import { frequencyLabel } from '../../services/recurrenceService.js';
 import {
   PERIOD_TYPES, listMovements, shiftPeriod, periodLabel, isCurrentPeriod,
@@ -56,7 +57,11 @@ function netMoney(amount) {
 
 export function renderMovementsModule(container) {
   ensureActionMenuOutsideClick();
-  const view = savedView || freshView();
+  // Los enlaces desde Semana y Mes muestran el periodo completo, sin filtros de otra consulta.
+  const requested = location.hash.match(/^#\/movimientos\?(week|month)=(\d{4}-\d{2}-\d{2})$/);
+  const view = requested && toISODate(parseISODate(requested[2])) === requested[2]
+    ? { ...freshView(), period: { type: requested[1], date: requested[2] } }
+    : savedView || freshView();
   savedView = view;
 
   const root = document.createElement('div');
@@ -93,6 +98,7 @@ export function renderMovementsModule(container) {
     button.setAttribute('aria-label', `Agregar ${label.toLowerCase()}`);
     button.addEventListener('click', () => openMovementForm({
       type,
+      defaultDate: periodEntryDate({ type: view.period.type, date: parseISODate(view.period.date) }),
       quick: true,
       onSaved: () => {
         refreshAfterAdd(type);
@@ -102,11 +108,12 @@ export function renderMovementsModule(container) {
     return button;
   }
 
-  // Tras dar de alta, si el filtro de tipo ocultaría lo nuevo, se cambia a ese tipo.
+  // Tras un alta se quitan los filtros que pueden ocultar el movimiento nuevo.
   function refreshAfterAdd(type) {
-    if (view.kind !== 'all' && view.kind !== type) {
-      view.kind = type;
+    if ((view.kind !== 'all' && view.kind !== type) || view.categoryId !== 'all' || view.search) {
+      if (view.kind !== 'all') view.kind = type;
       view.categoryId = 'all';
+      view.search = '';
       render();
       return;
     }
@@ -205,7 +212,17 @@ export function renderMovementsModule(container) {
     category.addEventListener('change', () => { view.categoryId = category.value || 'all'; refresh(); });
     fillCategorySelect(category);
 
-    filters.append(kinds, search, category);
+    const more = document.createElement('button');
+    more.type = 'button';
+    more.className = 'movements-more';
+    more.textContent = 'Buscar y filtrar';
+    more.setAttribute('aria-expanded', String(Boolean(view.search || view.categoryId !== 'all')));
+    more.addEventListener('click', () => {
+      const expanding = more.getAttribute('aria-expanded') !== 'true';
+      more.setAttribute('aria-expanded', String(expanding));
+      if (expanding) search.focus();
+    });
+    filters.append(kinds, more, search, category);
     bar.append(periodRow, filters);
     return bar;
   }
@@ -243,7 +260,7 @@ export function renderMovementsModule(container) {
     refreshPeriodNav();
     const data = listMovements({ period: view.period, kind: view.kind, categoryId: view.categoryId, search: view.search });
     results.innerHTML = '';
-    results.appendChild(renderSummary(data.summary));
+    results.appendChild(renderSummary(data.summary, data.filtered));
     if (!data.days.length) {
       results.appendChild(renderEmpty(data));
       return;
@@ -254,7 +271,15 @@ export function renderMovementsModule(container) {
     results.appendChild(list);
   }
 
-  function renderSummary(summary) {
+  function clearFilters() {
+    view.kind = 'all';
+    view.categoryId = 'all';
+    view.search = '';
+    render();
+    root.querySelector('[data-filter="all"]')?.focus();
+  }
+
+  function renderSummary(summary, filtered) {
     const wrap = document.createElement('div');
     wrap.className = 'movements-summary';
     wrap.setAttribute('aria-label', `Resumen de ${periodLabel(view.period)}`);
@@ -270,11 +295,15 @@ export function renderMovementsModule(container) {
         <strong class="movements-summary__value movements-summary__value--expense">${escapeHtml(signedMoney('expense', summary.expense))}</strong>
       </div>
       <div class="movements-summary__item movements-summary__item--balance">
-        <span class="movements-summary__label">Balance</span>
+        <span class="movements-summary__label">${filtered ? 'Balance filtrado' : 'Balance'}</span>
         <strong class="movements-summary__value${balanceClass}">${escapeHtml(netMoney(summary.balance))}</strong>
       </div>
-      <p class="movements-summary__meta">${summary.count} movimiento${summary.count === 1 ? '' : 's'}${summary.pendingCount ? ` · ${summary.pendingCount} gasto${summary.pendingCount === 1 ? '' : 's'} sin marcar como pagado${summary.pendingCount === 1 ? '' : 's'}` : ''}</p>
+      <div class="movements-summary__meta">
+        <span>${summary.count} movimiento${summary.count === 1 ? '' : 's'}${summary.pendingCount ? ` · ${summary.pendingCount} gasto${summary.pendingCount === 1 ? ' pendiente' : 's pendientes'}` : ''}</span>
+        ${filtered && summary.count ? '<button type="button" class="btn btn--ghost" data-clear-filters>Quitar filtros</button>' : ''}
+      </div>
     `;
+    wrap.querySelector('[data-clear-filters]')?.addEventListener('click', clearFilters);
     return wrap;
   }
 
@@ -295,13 +324,7 @@ export function renderMovementsModule(container) {
         title: 'Sin resultados con estos filtros',
         message: `No hay movimientos en ${periodLabel(view.period)} que coincidan.`,
         actionLabel: 'Quitar filtros',
-        onAction: () => {
-          view.kind = 'all';
-          view.categoryId = 'all';
-          view.search = '';
-          render();
-          root.querySelector('[data-search]')?.focus();
-        },
+        onAction: clearFilters,
       });
       return empty;
     }
@@ -358,8 +381,7 @@ export function renderMovementsModule(container) {
 
     const badges = [];
     if (item.recurrent) badges.push(`<span class="movements-tag">${escapeHtml(frequencyLabel(row.frequency))}</span>`);
-    if (item.paid) badges.push(`<span class="movements-tag movements-tag--paid">${iconMarkup('check', { size: 12 })}Pagado</span>`);
-    else if (item.upcoming) badges.push('<span class="movements-tag">Programado</span>');
+    if (item.upcoming && !item.paid) badges.push('<span class="movements-tag">Programado</span>');
 
     const body = document.createElement('div');
     body.className = 'movement-row__body';
@@ -373,7 +395,25 @@ export function renderMovementsModule(container) {
     amount.textContent = signedMoney(kind, item.amount);
     amount.setAttribute('aria-label', `${isIncome ? 'Ingreso' : 'Gasto'} de ${formatMoney(item.amount)}`);
 
-    rowEl.append(icon, body, amount, renderRowMenu(item));
+    const detail = document.createElement('div');
+    detail.className = 'movements-row__detail';
+    detail.appendChild(amount);
+    if (!isIncome) {
+      const label = document.createElement('label');
+      label.className = 'movements-payment';
+      const check = document.createElement('input');
+      check.type = 'checkbox';
+      check.checked = item.paid;
+      check.dataset.payment = item.key;
+      check.setAttribute('aria-label', `${item.paid ? 'Pagado' : 'Marcar pago'} · ${row.description || 'Gasto'} · ${formatDateShort(item.date)}`);
+      check.addEventListener('change', () => togglePaid(item, check.checked));
+      const status = document.createElement('span');
+      status.className = `movements-tag${item.paid ? ' movements-tag--paid' : ''}`;
+      status.textContent = item.paid ? 'Pagado' : 'Marcar pago';
+      label.append(check, status);
+      detail.appendChild(label);
+    }
+    rowEl.append(icon, body, detail, renderRowMenu(item));
     return rowEl;
   }
 
@@ -411,15 +451,19 @@ export function renderMovementsModule(container) {
   }
 
   function togglePaid(item, paid) {
-    if (paid) ExpensePaymentRepository.markPaid(item.row.id, item.date, toISODate(new Date()));
-    else ExpensePaymentRepository.markUnpaid(item.row.id, item.date);
+    const previous = ExpensePaymentRepository.find(item.row.id, item.date);
+    const payment = paid ? ExpensePaymentRepository.markPaid(item.row.id, item.date, toISODate(new Date())) : null;
+    if (!paid) ExpensePaymentRepository.markUnpaid(item.row.id, item.date);
     refresh();
+    Array.from(root.querySelectorAll('[data-payment]')).find((input) => input.dataset.payment === item.key)?.focus({ preventScroll: true });
     showToast(paid ? 'Marcado como pagado' : 'Marcado como pendiente', {
       action: {
         label: 'Deshacer',
         onClick: () => {
-          if (paid) ExpensePaymentRepository.markUnpaid(item.row.id, item.date);
-          else ExpensePaymentRepository.markPaid(item.row.id, item.date, toISODate(new Date()));
+          if (!currentRow(item)) return;
+          const current = ExpensePaymentRepository.find(item.row.id, item.date);
+          if (paid && current?.id === payment.id) ExpensePaymentRepository.markUnpaid(item.row.id, item.date);
+          else if (!paid && !current && previous) ExpensePaymentRepository.restoreMany([previous]);
           if (root.isConnected) refresh();
         },
       },

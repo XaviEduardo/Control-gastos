@@ -3,7 +3,7 @@
 import './minidom.mjs';
 import State from './js/core/state.js';
 import { totalIncome, totalExpenses, balance } from './js/services/financeService.js';
-import { periodOverview, categoryShares, expenseOccurrences, topExpenses } from './js/services/periodViewService.js';
+import { periodEntryDate, paymentSummary, periodOverview, categoryShares, expenseOccurrences, topExpenses } from './js/services/periodViewService.js';
 import { budgetProgress, budgetStatus, countBudgetStatuses, sortByUsage, budgetTotals } from './js/services/budgetService.js';
 import { signOutPrompt, runSignOut } from './js/core/sign-out.js';
 import { iconMarkup } from './js/components/icons.js';
@@ -36,6 +36,10 @@ State.reset({
 const month = { type: 'month', date: new Date(2026, 11, 1) };
 
 // ---- periodViewService ----
+eq('alta en mes seleccionado', periodEntryDate(month, new Date(2027,0,1)), '2026-12-01');
+eq('alta en mes actual', periodEntryDate(month, new Date(2026,11,25)), '2026-12-25');
+eq('pago por ocurrencia', paymentSummary(expenseOccurrences(month)).paidCount, 1);
+eq('pendientes sin restar otra vez los ya pagados',paymentSummary(expenseOccurrences(month)).remaining,123.55);
 const ov = periodOverview(month);
 eq('overview = financeService', [ov.income, ov.expense, ov.balance], [totalIncome(month), totalExpenses(month), balance(month)]);
 eq('usedRatio', Math.round(ov.usedRatio * 10000), Math.round((ov.expense / ov.income) * 10000));
@@ -117,6 +121,10 @@ const { renderMonthlyModule } = await import('./js/modules/monthly/monthly.modul
   box.click();
   eq('mes: marcar pagado', [txt(root.querySelector('.pv-card__meta')), State.getCollection('expensePayments').length], ['2 de 3 pagados', 2]);
   eq('mes: foco conservado', document.activeElement && document.activeElement.dataset.key, 'e2|2026-12-15');
+  root.querySelector('[data-payment-filter="pending"]').click();
+  eq('mes: solo pendientes', root.querySelectorAll('.pv-check').length, 1);
+  root.querySelector('[data-payment-filter="paid"]').click();
+  eq('mes: solo pagados', root.querySelectorAll('.pv-check').length, 2);
   root.querySelector('[data-period-prev]').click();
   eq('mes: anterior', [txt(root.querySelector('[data-period-label]')), State.getSettings().selectedMonth], ['Noviembre 2026', 10]);
 }
@@ -132,6 +140,8 @@ const { renderBudgetModule } = await import('./js/modules/budget/budget.module.j
   eq('presupuesto: resumen con texto', badges.length, 3);
   eq('presupuesto: placeholders sin configurar', root.querySelectorAll('.pv-meter--empty').length, 2);
   eq('presupuesto: barras con rol', root.querySelectorAll('[role="progressbar"]').every((b) => b.getAttribute('aria-valuenow') !== null), true);
+  eq('seguimiento muestra límites y categorías',root.querySelectorAll('.pv-meter').length,5);
+  root.querySelector('[data-budget-mode="plan"]').click();
   eq('presupuesto: categorías', root.querySelectorAll('.pv-budgets').length >= 1 && root.querySelectorAll('.pv-plan__row').length === 2, true);
 }
 

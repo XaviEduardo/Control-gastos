@@ -318,7 +318,7 @@ export function renderGroceryBuilderModule(container) {
     summary.innerHTML = p.total
       ? `<strong>${p.total} producto${p.total === 1 ? '' : 's'}</strong> · Est. ${escapeHtml(formatMoney(p.estimatedTotal))}`
       : '<span class="builder-bar__hint">Agrega un producto</span>';
-    const check = p.total ? groceryBudgetCheck(p.estimatedTotal, { type: 'month', date: new Date() }) : null;
+    const check = p.total && !currentList()?.linkedExpenseId ? groceryBudgetCheck(p.estimatedTotal, { type: 'month', date: new Date() }) : null;
     if (check) {
       summary.insertAdjacentHTML('beforeend', `<div class="grocery-budget-note${check.over ? ' grocery-budget-note--over' : ''}">${escapeHtml(check.text)}</div>`);
     }

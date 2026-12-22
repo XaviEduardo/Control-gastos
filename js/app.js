@@ -48,6 +48,7 @@ const ROUTE_META = {
   '/presupuesto': { title: 'Presupuesto', icon: 'target' },
   '/mandado': { title: 'Mandado', icon: 'cart' },
   '/mandado/armar': { title: 'Agregar productos', icon: 'plus' },
+  '/mandado/listas': { title: 'Mis listas', icon: 'cart' },
   '/mandado/lista': { title: 'Mi lista', icon: 'cart' },
   '/mandado/productos': { title: 'Configuración', icon: 'settings' },
   '/mandado/categorias': { title: 'Categorías', icon: 'tag' },
@@ -70,7 +71,7 @@ const NAV_GROUPS = [
   { title: 'Finanzas', links: ['/movimientos', '/semana', '/mes', '/presupuesto'] },
   {
     title: 'Mandado',
-    links: ['/mandado', '/mandado/lista', '/mandado/comparar'],
+    links: ['/mandado', '/mandado/listas', '/mandado/comparar'],
     secondaryLinks: ['/mandado/historial'],
   },
   { title: 'General', links: ['/calendario', '/reportes', '/configuracion'] },
@@ -107,6 +108,7 @@ function registerRoutes() {
   registerRoute('/calendario', renderCalendarModule);
   registerRoute('/mandado', renderGroceryHome);
   registerRoute('/mandado/armar', renderGroceryBuilderModule);
+  registerRoute('/mandado/listas', (container) => renderGroceryListModule(container, { directory: true }));
   registerRoute('/mandado/lista', renderGroceryListModule);
   registerRoute('/mandado/productos', (container) => renderSettingsModule(container, 'grocery'));
   registerRoute('/mandado/categorias', renderGroceryCategoriesModule);
@@ -119,7 +121,7 @@ function registerRoutes() {
 
   const implemented = new Set([
     '/dashboard', '/movimientos', '/ingresos', '/gastos', '/semana', '/mes', '/calendario', '/presupuesto', '/reportes', '/configuracion',
-    '/mandado', '/mandado/armar', '/mandado/lista', '/mandado/productos', '/mandado/categorias',
+    '/mandado', '/mandado/armar', '/mandado/listas', '/mandado/lista', '/mandado/productos', '/mandado/categorias',
     '/mandado/tiendas', '/mandado/historial', '/mandado/comparar',
   ]);
   Object.entries(ROUTE_META).forEach(([path, meta]) => {
@@ -259,7 +261,7 @@ function updatePageHeader(path) {
   ));
 
   document.querySelectorAll('.sidebar__link').forEach((link) => {
-    const active = link.dataset.route === (path === '/mandado/armar' ? '/mandado/lista' : path === '/mandado/productos' ? '/configuracion' : path);
+    const active = link.dataset.route === (['/mandado/armar', '/mandado/lista'].includes(path) ? '/mandado/listas' : path === '/mandado/productos' ? '/configuracion' : path);
     link.classList.toggle('sidebar__link--active', active);
     if (active) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
@@ -398,6 +400,12 @@ function setupQuickAdd() {
   document.querySelectorAll('[data-quick-add]').forEach((button) => {
     button.disabled = false;
     button.addEventListener('click', () => {
+      // En las vistas con periodo usa el mismo formulario, fecha y refresco de la vista.
+      const contextual = document.querySelector('#appContent [data-add-movement="expense"]');
+      if (contextual) {
+        contextual.click();
+        return;
+      }
       openMovementForm({ type: 'expense', quick: true, onSaved: () => {
         const path = window.location.hash.slice(1).split('?')[0];
         if (['/dashboard', '/semana', '/mes', '/presupuesto', '/reportes'].includes(path)) rerenderCurrentRoute();

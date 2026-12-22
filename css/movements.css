@@ -118,6 +118,11 @@
 .movements-summary__value--negative { color: var(--color-danger); }
 
 .movements-summary__meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
   grid-column: 1 / -1;
   margin: 0;
   padding: var(--space-sm) var(--space-md);
@@ -216,10 +221,35 @@
   border: 1px solid var(--color-border);
 }
 
-/* Texto normal sobre el fondo suave (success sobre success-soft queda < 4.5:1 en alguna paleta);
-   el ícono ✓ conserva el color semántico (≥ 3:1). */
+/* El verde sobre el fondo suave no siempre alcanza el contraste AA. */
 .movements-tag--paid { color: var(--color-text); background: var(--color-success-soft); border-color: transparent; }
-.movements-tag--paid .icon { color: var(--color-success); }
+.movements-row__detail {
+  display: grid;
+  justify-items: end;
+  min-width: 0;
+  padding-top: var(--space-xs);
+}
+.movements-payment {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  min-height: var(--control-height);
+  margin: 0;
+  cursor: pointer;
+}
+.movements-payment input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  margin: 0;
+  accent-color: var(--color-success);
+  cursor: pointer;
+}
+.movements-payment .movements-tag { padding: 3px 6px; }
+.movements-payment:hover .movements-tag { text-decoration: underline; }
+.movements-payment:focus-within { outline: 2px solid var(--color-primary); outline-offset: 2px; border-radius: var(--radius-sm); }
+.movements-summary__meta .btn { min-height: var(--control-height); padding-inline: 8px; font-size: var(--font-size-sm); color: var(--color-primary); }
 .movements-row--paid .movement-row__amount--expense { color: var(--color-text-secondary); }
 .movements-row--upcoming .movement-row__title { color: var(--color-text-secondary); }
 
@@ -231,7 +261,17 @@
 .movements-manage { display: flex; flex-wrap: wrap; gap: var(--space-sm); }
 .movements .empty-state { background: var(--color-surface); border: 1px dashed var(--color-border); border-radius: var(--radius-md); }
 
-@container movements (min-width: 560px) {
+@container movements (max-width: 390px) {
+  .movements .movements-list .movements-row { grid-template-columns: minmax(0, 1fr) auto var(--control-height); gap: var(--space-xs); }
+  .movements-row .movement-row__icon { display: none; }
+  .movements-filters__kinds { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .movements-filters__kinds .chip { padding-inline: 4px; }
+}
+
+@container movements (min-width: 640px) {
+  .movements-row__detail { display: flex; align-items: center; gap: var(--space-md); padding-top: 0; }
+  .movements-payment { min-width: 116px; }
+  .movements-row__detail:not(:has(.movements-payment)) { padding-right: calc(116px + var(--space-md)); }
   .movements-filters { grid-template-columns: auto minmax(180px, 1fr) minmax(160px, 240px); align-items: center; }
   .movements-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .movements-summary__item--balance { grid-column: auto; }
@@ -319,4 +359,21 @@
   .movements-list { padding-left: var(--space-sm); padding-right: 0; }
   .movements-list .movement-row { gap: var(--space-sm); }
   .movements-list .movement-row__icon { width: 34px; height: 34px; }
+}
+
+.movements-more { display: none; }
+@media (max-width: 639px) {
+  .movements-header > div:first-child {
+    position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+    overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+  }
+  .movements-more {
+    display: flex; justify-content: space-between; align-items: center;
+    color: var(--color-primary); min-height: var(--control-height);
+    font: inherit; font-size: var(--font-size-sm); font-weight: 600;
+    border: 0; background: transparent; padding-inline: 8px;
+  }
+  .movements-more::after { content: '−'; font-size: var(--font-size-lg); }
+  .movements-more[aria-expanded="false"]::after { content: '+'; }
+  .movements-more[aria-expanded="false"] ~ :is(input, select) { display: none; }
 }

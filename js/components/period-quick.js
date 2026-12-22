@@ -1,6 +1,7 @@
 // Piezas rápidas de Semana y Mes: "cuánto me queda por gastar" en grande y botones para registrar
 // ingreso/gasto sin salir de la pantalla. Reciben datos ya calculados (budgetPlanService.leftToSpend).
 
+import { periodEntryDate } from '../services/periodViewService.js';
 import { iconMarkup } from './icons.js';
 import { escapeHtml } from '../core/validators.js';
 import { openMovementForm } from '../modules/shared/movement-form.js';
@@ -25,7 +26,7 @@ export function renderLeftToSpend(left, periodWord) {
 }
 
 /** Botones "Ingreso" / "Gasto": abren el formulario rápido y llaman `onSaved` al guardar. */
-export function renderQuickActions(onSaved) {
+export function renderQuickActions(onSaved, period) {
   const row = document.createElement('div');
   row.className = 'pv-quick';
   [['income', 'Registrar ingreso', 'btn--secondary'], ['expense', 'Registrar gasto', 'btn--primary']].forEach(([type, label, cls]) => {
@@ -34,7 +35,7 @@ export function renderQuickActions(onSaved) {
     btn.className = `btn ${cls}`;
     btn.dataset.addMovement = type;
     btn.innerHTML = `${iconMarkup('plus', { size: 16 })}${label}`;
-    btn.addEventListener('click', () => openMovementForm({ type, quick: true, onSaved }));
+    btn.addEventListener('click', () => openMovementForm({ type, quick: true, defaultDate: period ? periodEntryDate(period) : undefined, onSaved }));
     row.appendChild(btn);
   });
   return row;

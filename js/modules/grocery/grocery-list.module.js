@@ -35,15 +35,16 @@ const FILTERS = [
   { id: 'all', label: 'Todos' },
 ];
 
-export function renderGroceryListModule(container) {
+export function renderGroceryListModule(container, { directory = false } = {}) {
   ensureActionMenuOutsideClick();
-  document.body.classList.add('has-bottom-bar');
+  if (!directory) document.body.classList.add('has-bottom-bar');
+  let listStatus = 'open';
   let selectedListId = State.getSettings().selectedGroceryListId || null;
   // Preferencias de esta sesión de UI (no del modelo de datos).
   const view = { branchPickerOpen: false, groupMode: 'category', filter: 'all', purchasedOpen: true };
 
   const root = document.createElement('div');
-  root.className = 'module-view shop';
+  root.className = directory ? 'module-view list-directory' : 'module-view shop';
   container.appendChild(root);
 
   const handlers = { onToggle: togglePurchased, onOpen: (item, field) => openSheet(item.id, field) };
@@ -62,6 +63,7 @@ export function renderGroceryListModule(container) {
 
   function ensureSelection(lists) {
     if (selectedListId && lists.some((l) => l.id === selectedListId)) return;
+    if (!lists.length && !selectedListId) return;
     selectedListId = (lists.find((l) => l.status === 'open') || lists[0])?.id || null;
     persistSelection();
   }
@@ -70,6 +72,10 @@ export function renderGroceryListModule(container) {
   function render() {
     root.innerHTML = '';
     const lists = currentLists();
+    if (directory) {
+      renderDirectory(lists);
+      return;
+    }
     ensureSelection(lists);
     const list = currentList();
 
@@ -111,6 +117,86 @@ export function renderGroceryListModule(container) {
     refreshProgress();
   }
 
+  function openSelected(id, path) {
+    if (selectedListId !== id) {
+      selectedListId = id;
+      persistSelection();
+    }
+    navigateTo(path);
+  }
+
+  function renderDirectory(lists) {
+    const head = document.createElement('div');
+    head.className = 'list-directory__head';
+    head.innerHTML = '<h2 class="dashboard-header__title">Mis listas</h2><button type="button" class="btn btn--primary">+ Nueva lista</button>';
+    head.querySelector('button').addEventListener('click', () => openListForm());
+    const filters = document.createElement('div');
+    filters.className = 'filter-switch pv-switch';
+    filters.setAttribute('role', 'group');
+    filters.setAttribute('aria-label', 'Estado de las listas');
+    for (const [id, label] of [['open', 'Activas'], ['closed', 'Terminadas']]) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'filter-switch__button';
+      button.dataset.listStatus = id;
+      button.setAttribute('aria-pressed', String(id === listStatus));
+      button.textContent = label + ' (' + lists.filter(l => l.status === id).length + ')';
+      button.addEventListener('click', () => {
+        listStatus = id;
+        render();
+        root.querySelector(`[data-list-status="${id}"]`)?.focus({ preventScroll: true });
+      });
+      filters.appendChild(button);
+    }
+    root.append(head, filters);
+    const grid = document.createElement('div');
+    grid.className = 'list-directory__grid';
+    const closed = listStatus === 'closed';
+    lists.filter(l => l.status === listStatus).forEach(list => {
+      const progress = shoppingProgress(list);
+      const linked = list.linkedExpenseId && ExpenseRepository.getById(list.linkedExpenseId);
+      const card = document.createElement('article');
+      card.className = 'card list-card';
+      const count = progress.total;
+      const amount = linked ? linked.amount : progress.estimatedTotal;
+      const status = closed ? 'Comprados' : 'En el carrito';
+      card.innerHTML = `
+        <div><small>${escapeHtml(formatDateShort(list.startDate))}</small>
+          <h3>${escapeHtml(list.name)}</h3></div>
+        ${count ? `<div class="list-card__line"><span>${status}</span><strong>${progress.purchased} de ${count}</strong></div>
+        <progress aria-label="${status}" max="${count}" value="${progress.purchased}"></progress>` : '<p class="text-secondary">Lista vacía</p>'}
+        ${count || linked ? `<div class="list-card__line"><span>${linked ? 'Gasto registrado' : 'Total estimado'}</span><strong>${formatMoney(amount)}</strong></div>` : ''}
+        <div class="list-card__actions"></div>`;
+      const actions = card.querySelector('.list-card__actions');
+      function action(label, primary, onClick) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = primary ? 'btn btn--primary' : 'btn btn--secondary';
+        button.textContent = label;
+        button.setAttribute('aria-label', label + ' · ' + list.name);
+        button.addEventListener('click', onClick);
+        actions.appendChild(button);
+      }
+      if (closed) {
+        action('Ver detalle', false, () => openSelected(list.id, '/mandado/lista'));
+        if (count) action('Repetir lista', true, () => {
+          const copy = GroceryListRepository.duplicate(list.id);
+          if (copy) openSelected(copy.id, '/mandado/lista');
+        });
+      } else {
+        action(count ? 'Editar productos' : 'Elegir productos', !count, () => openSelected(list.id, '/mandado/armar'));
+        if (count) action(progress.pending ? (progress.purchased ? 'Continuar' : 'Comprar') : 'Revisar', true, () => openSelected(list.id, '/mandado/lista'));
+        else action('Ver lista', false, () => openSelected(list.id, '/mandado/lista'));
+      }
+      grid.appendChild(card);
+    });
+    root.appendChild(grid.firstElementChild ? grid : renderEmptyState({
+      iconMarkup: 'cart',
+      title: closed ? 'Aún no hay compras terminadas' : 'Sin listas activas',
+      message: closed ? 'Cuando termines una compra, podrás consultarla o repetirla aquí.' : 'Usa «Nueva lista» para darle un nombre y elegir productos del catálogo.',
+    }));
+  }
+
   function applyFilterClass() {
     FILTERS.forEach((f) => root.classList.toggle(`shop--filter-${f.id}`, view.filter === f.id));
   }
@@ -128,6 +214,8 @@ export function renderGroceryListModule(container) {
     if (lists.length > 1) {
       titleWrap.innerHTML = `<select class="shop-head__select" aria-label="Lista de mandado">${lists.map((l) => `<option value="${escapeHtml(l.id)}"${l.id === list.id ? ' selected' : ''}>${escapeHtml(l.name)}${l.status === 'closed' ? ' (terminada)' : ''}</option>`).join('')}</select>`;
       titleWrap.querySelector('select').addEventListener('change', (event) => {
+        view.filter = 'all';
+        view.purchasedOpen = true;
         selectedListId = event.target.value || null;
         persistSelection();
         render();
@@ -141,7 +229,11 @@ export function renderGroceryListModule(container) {
     actions.className = 'shop-head__actions';
     actions.appendChild(renderListMenu(list));
     top.append(titleWrap, actions);
-    head.appendChild(top);
+    const navigation = document.createElement('div');
+    navigation.className = 'list-directory__head';
+    navigation.innerHTML = '<a class="builder-back" href="#/mandado/listas">← Mis listas</a><button type="button" class="btn btn--secondary">+ Nueva lista</button>';
+    navigation.querySelector('button').addEventListener('click', () => openListForm());
+    head.append(navigation, top);
     return head;
   }
 
@@ -242,7 +334,6 @@ export function renderGroceryListModule(container) {
   function renderListMenu(list) {
     const open = list.status === 'open';
     const items = [
-      { label: 'Nueva lista', onClick: () => openListForm() },
       { label: 'Editar / renombrar', onClick: () => openListForm(list) },
       {
         label: 'Duplicar lista',
@@ -491,8 +582,8 @@ export function renderGroceryListModule(container) {
     if (sub) {
       const parts = [`${p.pending} pendiente${p.pending === 1 ? '' : 's'}`, `Est. ${formatMoney(p.estimatedTotal)}`];
       if (p.budget !== null) parts.push(`Presupuesto ${formatMoney(p.budget)}`);
-      const check = p.total ? groceryBudgetCheck(p.estimatedTotal, { type: 'month', date: new Date() }) : null;
-      if (check) parts.push(check.over ? `Excede tu presupuesto de mandado por ${formatMoney(Math.abs(check.after))}` : `Mandado del mes: quedan ${formatMoney(check.remaining)}`);
+      const check = p.total && list.status === 'open' && !list.linkedExpenseId ? groceryBudgetCheck(p.estimatedTotal, { type: 'month', date: new Date() }) : null;
+      if (check) parts.push(check.over ? `Excede tu presupuesto de mandado por ${formatMoney(Math.abs(check.after))}` : `Tras esta compra quedarían ${formatMoney(check.after)} este mes`);
       sub.textContent = parts.join(' · ');
     }
     const finishBtn = root.querySelector('[data-finish]');
@@ -687,6 +778,11 @@ export function renderGroceryListModule(container) {
 
       modal.close();
       showToast(existing ? 'Lista actualizada' : 'Lista creada');
+      if (directory) {
+        navigateTo('/mandado/lista');
+        return;
+      }
+      if (!existing) view.filter = 'all';
       render();
     });
   }

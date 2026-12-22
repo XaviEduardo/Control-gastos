@@ -1,7 +1,8 @@
 import State from '../../core/state.js';
 import BudgetRepository from './budget.repository.js';
 import { createCategoryRepository } from '../shared/category-repository.js';
-import { budgetProgress, countBudgetStatuses, budgetTotals } from '../../services/budgetService.js';
+import { periodEntryDate } from '../../services/periodViewService.js';
+import { sortByUsage, budgetProgress, countBudgetStatuses, budgetTotals } from '../../services/budgetService.js';
 import { planIncome, suggestFromHistory, splitByPercent, percentTotal, planTotals, budgetEditorRows } from '../../services/budgetPlanService.js';
 import { openMovementForm } from '../shared/movement-form.js';
 import { renderBudgetMeter, renderBudgetPlaceholder } from '../../components/budget-meter.js';
@@ -20,6 +21,8 @@ export function renderBudgetModule(container) {
   const root = document.createElement('div');
   root.className = 'module-view pv';
   container.appendChild(root);
+
+  let mode = BudgetRepository.list().length ? 'track' : 'plan';
 
   function currentPeriods() {
     const settings = State.getSettings();
@@ -44,8 +47,31 @@ export function renderBudgetModule(container) {
     const allocated = allEntries(month, week);
 
     root.appendChild(renderHeader(month, week));
-    root.appendChild(allocated.length ? renderOverview(allocated) : renderWelcome(month));
-    root.appendChild(renderCategoryBudgets(month));
+    const modes = document.createElement('div');
+    modes.className = 'filter-switch pv-switch';
+    modes.setAttribute('role', 'group');
+    modes.setAttribute('aria-label', 'Vista del presupuesto');
+    for (const [id, label] of [['track', 'Seguimiento'], ['plan', 'Planificar']]) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'filter-switch__button';
+      button.dataset.budgetMode = id;
+      button.textContent = label;
+      button.setAttribute('aria-pressed', String(mode === id));
+      button.addEventListener('click', () => {
+        mode = id;
+        render();
+        root.querySelector(`[data-budget-mode="${id}"]`)?.focus({ preventScroll: true });
+      });
+      modes.appendChild(button);
+    }
+    root.appendChild(modes);
+    if (mode === 'plan') {
+      if (!allocated.length) root.appendChild(renderWelcome(month));
+      root.appendChild(renderCategoryBudgets(month));
+    } else {
+      root.appendChild(renderOverview(allocated));
+    }
 
     const totalsSection = document.createElement('section');
     totalsSection.setAttribute('aria-labelledby', 'budget-totals-title');
@@ -55,6 +81,23 @@ export function renderBudgetModule(container) {
     totals.forEach((cfg) => grid.appendChild(renderBudgetCard(cfg)));
     totalsSection.appendChild(grid);
     root.appendChild(totalsSection);
+    if (mode !== 'track') return;
+    const entries = sortByUsage(allocated.filter(entry => entry.budget.scope === 'category'));
+    if (!entries.length) {
+      root.appendChild(toolButton('plus', 'Planificar por categoría', () => modes.querySelector('[data-budget-mode="plan"]').click()));
+      return;
+    }
+    const section = document.createElement('section');
+    section.innerHTML = '<h3 class="pv-section-title">Categorías por porcentaje utilizado</h3>';
+    const cards = document.createElement('div');
+    cards.className = 'pv-budgets';
+    const names = new Map(expenseCategoryRepo.list().map(category => [category.id, category.name]));
+    entries.forEach(({ budget }) => cards.appendChild(renderBudgetCard({
+      title: names.get(budget.categoryId) || 'Categoría anterior', scope: 'category',
+      budget, categoryId: budget.categoryId, period: month,
+    })));
+    section.appendChild(cards);
+    root.appendChild(section);
   }
 
   // Sin presupuestos: guía corta en vez de una pantalla vacía (ingreso -> categorías -> listo).
@@ -75,7 +118,7 @@ export function renderBudgetModule(container) {
       btn.type = 'button';
       btn.className = 'btn btn--primary';
       btn.innerHTML = `${iconMarkup('plus', { size: 16 })}Registrar mi ingreso`;
-      btn.addEventListener('click', () => openMovementForm({ type: 'income', quick: true, onSaved: render }));
+      btn.addEventListener('click', () => openMovementForm({ type: 'income', quick: true, defaultDate: periodEntryDate(period), onSaved: render }));
       card.appendChild(btn);
     }
     return card;
@@ -226,7 +269,7 @@ export function renderBudgetModule(container) {
     tools.append(
       toolButton('history', 'Sugerir según mis gastos', () => openPlanDialog('history', categories, period, income)),
       toolButton('scale', 'Repartir por porcentaje', () => openPlanDialog('percent', categories, period, income)),
-      toolButton('plus', 'Registrar ingreso', () => openMovementForm({ type: 'income', quick: true, onSaved: render })),
+      toolButton('plus', 'Registrar ingreso', () => openMovementForm({ type: 'income', quick: true, defaultDate: periodEntryDate(period), onSaved: render })),
     );
 
     const list = document.createElement('ul');
@@ -305,7 +348,7 @@ export function renderBudgetModule(container) {
     li.innerHTML = `
       <label class="pv-plan__name" for="${escapeHtml(inputId)}">
         <span class="pv-plan__icon" aria-hidden="true">${escapeHtml(row.icon || '•')}</span>
-        <span class="pv-plan__text"><strong>${escapeHtml(row.name)}</strong><small>Este mes llevas ${formatMoney(row.spent)}</small></span>
+        <span class="pv-plan__text"><strong>${escapeHtml(row.name)}</strong><small>Gastado en el mes · ${formatMoney(row.spent)}</small></span>
       </label>
       <input type="number" inputmode="decimal" enterkeyhint="next" min="0" step="0.01" id="${escapeHtml(inputId)}" data-category-id="${escapeHtml(row.id)}" placeholder="Sin límite" value="${escapeHtml(row.amount)}">`;
     return li;
@@ -318,7 +361,7 @@ export function renderBudgetModule(container) {
     if (isPercent && !(income.amount > 0)) {
       showToast('Primero registra un ingreso para repartirlo por porcentaje.', {
         type: 'error',
-        action: { label: 'Registrar ingreso', onClick: () => openMovementForm({ type: 'income', quick: true, onSaved: render }) },
+        action: { label: 'Registrar ingreso', onClick: () => openMovementForm({ type: 'income', quick: true, defaultDate: periodEntryDate(period), onSaved: render }) },
       });
       return;
     }
@@ -361,11 +404,14 @@ export function renderBudgetModule(container) {
         const preview = form.querySelector(`[data-preview="${input.dataset.id}"]`);
         preview.textContent = isPercent ? (amounts[input.dataset.id] > 0 ? `= ${formatMoney(amounts[input.dataset.id])}` : '') : '';
       });
-      const t = planTotals(income.amount, amounts);
+      // Los campos en blanco se conservan al aplicar. Inclúyelos también en la vista previa.
+      const finalAmounts = { ...existing };
+      Object.entries(amounts).forEach(([id, value]) => { if (value > 0) finalAmounts[id] = value; });
+      const t = planTotals(income.amount, finalAmounts);
       const pctSum = percentTotal(Object.fromEntries(inputs.map((i) => [i.dataset.id, i.value])));
-      totalEl.classList.toggle('pv-plan__left--over', isPercent ? pctSum > 100 : t.over);
+      totalEl.classList.toggle('pv-plan__left--over', t.over || (isPercent && pctSum > 100));
       totalEl.textContent = isPercent
-        ? `Sumas ${pctSum}% de tu ingreso (${formatMoney(t.assigned)})${pctSum > 100 ? ': te pasas del 100%' : ''}`
+        ? `Asignación final ${formatMoney(t.assigned)} · ${(t.ratio * 100).toFixed(1)}% del ingreso${t.over ? ` · Exceso de ${formatMoney(-t.remaining)}` : ''}`
         : `Total propuesto ${formatMoney(t.assigned)}${income.amount > 0 ? (t.over ? `: supera tu ingreso por ${formatMoney(Math.abs(t.remaining))}` : `, te quedarían ${formatMoney(t.remaining)} por repartir`) : ''}`;
     }
     form.addEventListener('input', refresh);

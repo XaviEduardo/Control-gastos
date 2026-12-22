@@ -86,3 +86,21 @@ export function topExpenses(period, limit = 5) {
     .sort((a, b) => b.effective - a.effective)
     .slice(0, limit);
 }
+
+// Las altas rápidas pertenecen al periodo que se está consultando.
+export function periodEntryDate(period, today = new Date()) {
+  const [start, end] = getPeriodRange(period);
+  const iso = toISODate(today);
+  return iso >= toISODate(start) && iso <= toISODate(end) ? iso : toISODate(period.date);
+}
+
+export function paymentSummary(rows) {
+  const paid = new Set(State.getCollection('expensePayments').map(p => p.expenseId + '|' + p.occurrenceDate));
+  const entries = rows.map(row => ({ ...row, paid: paid.has(row.expense.id + '|' + row.occurrenceDate) }));
+  const pending = entries.filter(row => !row.paid);
+  return {
+    entries,
+    paidCount: rows.length - pending.length,
+    remaining: roundMoney(pending.reduce((sum, row) => sum + Number(row.expense.amount), 0)),
+  };
+}

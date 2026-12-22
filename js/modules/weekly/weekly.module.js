@@ -14,7 +14,7 @@ import { escapeHtml } from '../../core/validators.js';
 import { formatMoney, kpiDelta } from '../../core/currency.js';
 import { formatDateShort, startOfWeek, endOfWeek, getISOWeekNumber, toISODate, parseFlexibleDate } from '../../core/dates.js';
 import { budgetProgress } from '../../services/budgetService.js';
-import { periodOverview, categoryShares } from '../../services/periodViewService.js';
+import { periodOverview, categoryShares, periodEntryDate } from '../../services/periodViewService.js';
 import { leftToSpend } from '../../services/budgetPlanService.js';
 import { listMovements, shiftPeriod, isCurrentPeriod } from '../../services/movementsViewService.js';
 import BudgetRepository from '../budget/budget.repository.js';
@@ -61,7 +61,7 @@ export function renderWeeklyModule(container) {
 
     const overview = periodOverview(period);
     const parts = [
-      renderQuickActions(render),
+      renderQuickActions(render, period),
       renderLeftToSpend(leftToSpend(period), 'esta semana'),
       renderPeriodSummary({
         label: `${label} (${formatDateShort(start)} – ${formatDateShort(end)})`,
@@ -103,14 +103,21 @@ export function renderWeeklyModule(container) {
     const card = document.createElement('section');
     card.className = 'card pv-card';
     const data = listMovements({ period: { type: 'week', date: toISODate(referenceDate) } });
-    card.innerHTML = `<div class="pv-card__head"><h3 class="pv-card__title">Movimientos de la semana</h3><a class="overview-link" href="#/movimientos">Ver en Movimientos</a></div>`;
+    card.innerHTML = `<div class="pv-card__head"><h3 class="pv-card__title">Movimientos de la semana</h3><a class="overview-link" href="#/movimientos?week=${toISODate(referenceDate)}">Ver en Movimientos</a></div>`;
+    if (data.summary.pendingCount) {
+      const pending = document.createElement('p');
+      pending.className = 'pv-card__meta';
+      const count = data.summary.pendingCount;
+      pending.textContent = `${count} ${count === 1 ? 'gasto pendiente' : 'gastos pendientes'} de pago hasta hoy`;
+      card.appendChild(pending);
+    }
     if (!data.days.length) {
       card.appendChild(renderEmptyState({
         iconMarkup: 'receipt',
         title: 'Sin movimientos esta semana',
         message: 'Registra un gasto o un ingreso para ver aquí tu semana.',
         actionLabel: 'Registrar gasto',
-        onAction: () => openMovementForm({ type: 'expense', quick: true, onSaved: render }),
+        onAction: () => openMovementForm({ type: 'expense', quick: true, defaultDate: periodEntryDate(period), onSaved: render }),
       }));
       return card;
     }

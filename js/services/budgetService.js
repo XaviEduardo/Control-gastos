@@ -1,6 +1,7 @@
 // Progreso de presupuesto: SIEMPRE se calcula contra gastos reales existentes (financeService),
 // nunca contra un número inventado ni una copia de los movimientos.
 
+import { roundMoney } from '../core/currency.js';
 import { totalExpenses, mandadoTotal, categoryExpenseTotal } from './financeService.js';
 
 export function spentForBudget(budget, period) {
@@ -23,7 +24,7 @@ export function spentForBudget(budget, period) {
 export function budgetProgress(budget, period) {
   const amount = Number(budget.amount) || 0;
   const spent = spentForBudget(budget, period);
-  const remaining = amount - spent;
+  const remaining = roundMoney(amount - spent);
   const percentUsed = amount > 0 ? spent / amount : (spent > 0 ? Infinity : 0);
   return { amount, spent, remaining, percentUsed };
 }
@@ -58,7 +59,7 @@ export function sortByUsage(entries) {
 /** Suma presupuestado y gastado de varios progresos: { amount, spent }. */
 export function budgetTotals(progressList) {
   return progressList.reduce((acc, progress) => ({
-    amount: acc.amount + progress.amount,
-    spent: acc.spent + progress.spent,
+    amount: roundMoney(acc.amount + progress.amount),
+    spent: roundMoney(acc.spent + progress.spent),
   }), { amount: 0, spent: 0 });
 }

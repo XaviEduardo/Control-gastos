@@ -82,6 +82,8 @@ const search = root.querySelector('[data-search]');
 const toolbar = root.querySelector('.movements-toolbar');
 search.value = 'mandado'; search.dispatchEvent({ type: 'input' });
 eq('búsqueda filtra', ids(), ['e2']);
+eq('filtros visibles con resultados', txt(root.querySelector('[data-clear-filters]')), 'Quitar filtros');
+eq('resumen indica filtro', txt(root.querySelector('.movements-summary__item--balance .movements-summary__label')), 'Balance filtrado');
 eq('búsqueda conserva la barra', root.querySelector('.movements-toolbar') === toolbar, true);
 search.value = 'zzz'; search.dispatchEvent({ type: 'input' });
 eq('vacío con filtros', txt(root.querySelector('.empty-state__title')), 'Sin resultados con estos filtros');
@@ -100,6 +102,14 @@ eq('pagado guardado', State.getCollection('expensePayments').some((p) => p.expen
 eq('fila marcada pagada', rowE2().classList.contains('movements-row--paid'), true);
 document.querySelectorAll('.toast__action').at(-1).click();
 eq('deshacer pagado', State.getCollection('expensePayments').some((p) => p.expenseId === 'e2'), false);
+// Pago directo de una ocurrencia y deshacer sin perder los datos del pago original.
+const paymentToggle = () => root.querySelectorAll('[data-payment]').find((e) => e.dataset.payment === 'expense:e1:2026-12-05');
+eq('solo gastos muestran control de pago', root.querySelectorAll('[data-payment]').length, 3);
+eq('control refleja pago', paymentToggle().checked, true);
+paymentToggle().click();
+eq('pendiente directo conserva enfoque', [paymentToggle().checked, document.activeElement === paymentToggle()], [false, true]);
+document.querySelectorAll('.toast__action').at(-1).click();
+eq('deshacer restaura identidad y fecha de pago', State.getCollection('expensePayments').map(p => [p.id, p.paidDate]), [['p1','2026-12-05']]);
 // eliminar (único) con deshacer, sin confirmación
 State.setCollection('expensePayments', [...State.getCollection('expensePayments'), { id: 'p2', expenseId: 'e2', occurrenceDate: '2026-12-15', paidDate: '2026-12-16' }]);
 menuItem(rowE2(), 'Eliminar').click();
@@ -127,4 +137,12 @@ State.setCollection('expenses', [...State.getCollection('expenses'), { id: 'x', 
 const search2 = root.querySelector('[data-search]'); search2.value = 'img'; search2.dispatchEvent({ type: 'input' });
 eq('descripción escapada', txt(root.querySelector('.movement-row__title')), '&lt;img src=x&gt;');
 cleanup();
+for (const [query, label] of [['week=2026-12-16', '14 – 20 dic 2026'], ['month=2026-11-01', 'Noviembre 2026']]) {
+  location.hash = '#/movimientos?' + query;
+  const linkedHost = document.createElement('div');
+  document.body.appendChild(linkedHost);
+  const dispose = renderMovementsModule(linkedHost);
+  eq('enlace sin arrastrar búsqueda ' + query, [txt(linkedHost.querySelector('[data-period-label]')), linkedHost.querySelector('[data-search]').value], [label, '']);
+  dispose();
+}
 print(`RESULT pass=${pass} fail=${fail}`);

@@ -21,7 +21,7 @@ function create(data) {
     startDate: data.startDate,
     weekNumber: null,
     status: 'open',
-    budget: data.budget !== undefined && data.budget !== '' ? Number(data.budget) : null,
+    budget: data.budget != null && data.budget !== '' ? Number(data.budget) : null,
     notes: (data.notes || '').trim(),
     linkedExpenseId: null,
     activeBranchId: null,
@@ -63,18 +63,9 @@ function duplicate(sourceId) {
     notes: '',
   });
 
-  GroceryListItemRepository.forList(sourceId).forEach((item) => {
-    GroceryListItemRepository.create({
-      groceryListId: clone.id,
-      productId: item.productId,
-      productVariantId: item.productVariantId,
-      categoryId: item.categoryId,
-      quantity: item.quantity,
-      unit: item.unit,
-      estimatedPrice: item.estimatedPrice,
-      notes: item.notes,
-    });
-  });
+  GroceryListItemRepository.createMany(GroceryListItemRepository.forList(sourceId).map(item => ({
+    ...item, groceryListId: clone.id,
+  })));
 
   return clone;
 }

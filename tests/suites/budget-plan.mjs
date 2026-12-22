@@ -101,6 +101,7 @@ const { renderBudgetModule } = await import('./js/modules/budget/budget.module.j
   const host = document.createElement('div'); document.body.appendChild(host);
   renderBudgetModule(host);
   const root = host.firstElementChild;
+  root.querySelector('[data-budget-mode="plan"]').click();
   const inputs = root.querySelectorAll('.pv-plan input[data-category-id]');
   eq('editor: una fila por categoría activa', inputs.length, 3);
   eq('editor: ingreso del mes anterior visible', txt(root.querySelector('.pv-plan__figures')).includes('Ingreso del mes (del mes anterior)'), true);

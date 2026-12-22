@@ -16,13 +16,14 @@ import { formatMoney, kpiDelta } from '../../core/currency.js';
 import { MONTH_NAMES, toISODate, formatDateShort } from '../../core/dates.js';
 import { budgetProgress } from '../../services/budgetService.js';
 import { leftToSpend } from '../../services/budgetPlanService.js';
-import { periodOverview, categoryShares, expenseOccurrences, topExpenses } from '../../services/periodViewService.js';
+import { periodEntryDate, paymentSummary, periodOverview, categoryShares, expenseOccurrences, topExpenses } from '../../services/periodViewService.js';
 import BudgetRepository from '../budget/budget.repository.js';
 import { escapeHtml } from '../../core/validators.js';
 
 export function renderMonthlyModule(container) {
   const settings = State.getSettings();
   const now = new Date();
+  let paymentFilter = 'all';
   let year = settings.selectedYear ?? now.getFullYear();
   let month = settings.selectedMonth ?? now.getMonth();
 
@@ -34,6 +35,7 @@ export function renderMonthlyModule(container) {
     let nm = m;
     let ny = y;
     if (nm < 0) { nm = 11; ny -= 1; } else if (nm > 11) { nm = 0; ny += 1; }
+    paymentFilter = 'all';
     month = nm;
     year = ny;
     State.setSettings({ selectedYear: year, selectedMonth: month });
@@ -101,16 +103,18 @@ export function renderMonthlyModule(container) {
     cols.className = 'pv-cols';
     cols.append(main, aside);
 
-    content.replaceChildren(...[renderQuickActions(() => render()), renderLeftToSpend(leftToSpend(period), 'este mes'), summary, budgets.firstElementChild ? budgets : null, cols].filter(Boolean));
-    if (focusKey) content.querySelector(`[data-key="${focusKey}"]`)?.focus({ preventScroll: true });
+    content.replaceChildren(...[renderQuickActions(() => render(), period), renderLeftToSpend(leftToSpend(period), 'este mes'), summary, budgets.firstElementChild ? budgets : null, cols].filter(Boolean));
+    if (focusKey) {
+      const target = [...content.querySelectorAll('[data-key]')].find(el => el.dataset.key === focusKey);
+      (target || content.querySelector('[data-payment-filter][aria-pressed="true"]'))?.focus({ preventScroll: true });
+    }
   }
 
   // "Marcar pagado": checklist de CADA ocurrencia de gasto del mes (no un ranking por monto).
   function renderExpenseChecklist(period) {
     const card = document.createElement('section');
     card.className = 'card pv-card';
-    const rows = expenseOccurrences(period);
-    const paidCount = rows.filter((r) => ExpensePaymentRepository.isPaid(r.expense.id, r.occurrenceDate)).length;
+    const { entries: rows, paidCount, remaining } = paymentSummary(expenseOccurrences(period));
 
     const head = document.createElement('div');
     head.className = 'pv-card__head';
@@ -123,7 +127,7 @@ export function renderMonthlyModule(container) {
         title: 'Sin gastos este mes',
         message: 'Registra un gasto para llevar el control de lo que falta pagar.',
         actionLabel: 'Registrar gasto',
-        onAction: () => openMovementForm({ type: 'expense', quick: true, onSaved: () => render() }),
+        onAction: () => openMovementForm({ type: 'expense', quick: true, defaultDate: periodEntryDate(period), onSaved: () => render() }),
       }));
       return card;
     }
@@ -140,9 +144,34 @@ export function renderMonthlyModule(container) {
       card.appendChild(bar);
     }
 
+    const info = document.createElement('div');
+    info.className = 'pv-card__head';
+    info.innerHTML = `<strong>Por pagar ${formatMoney(remaining)}</strong><a class="overview-link" href="#/movimientos?month=${toISODate(period.date)}">Ver movimientos</a>`;
+    const filters = document.createElement('div');
+    filters.className = 'filter-switch pv-switch';
+    filters.setAttribute('role', 'group');
+    filters.setAttribute('aria-label', 'Estado de pago');
+    for (const [id, label] of [['all', 'Todos'], ['pending', 'Pendientes'], ['paid', 'Pagados']]) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'filter-switch__button';
+      button.dataset.paymentFilter = id;
+      button.textContent = label;
+      button.setAttribute('aria-pressed', String(paymentFilter === id));
+      button.addEventListener('click', () => { paymentFilter = id; render('filter'); });
+      filters.appendChild(button);
+    }
+    card.append(info, filters);
     const list = document.createElement('ul');
     list.className = 'pv-checklist';
-    rows.forEach((row) => list.appendChild(renderChecklistRow(row)));
+    rows.filter(row => paymentFilter === 'all' || row.paid === (paymentFilter === 'paid'))
+      .forEach(row => list.appendChild(renderChecklistRow(row)));
+    if (!list.firstElementChild) {
+      const note = document.createElement('li');
+      note.className = 'text-secondary';
+      note.textContent = paymentFilter === 'pending' ? 'Todos los gastos del mes están pagados.' : 'Todavía no hay pagos registrados.';
+      list.appendChild(note);
+    }
     card.appendChild(list);
     return card;
   }
@@ -161,7 +190,7 @@ export function renderMonthlyModule(container) {
     checkbox.type = 'checkbox';
     checkbox.checked = isPaid;
     checkbox.dataset.key = key;
-    checkbox.setAttribute('aria-label', `Marcar "${expense.description}" (${formatDateShort(occurrenceDate)}) como pagado`);
+    checkbox.setAttribute('aria-label', `Marcar "${expense.description}" (${formatDateShort(occurrenceDate)}) como ${isPaid ? 'pendiente' : 'pagado'}`);
     checkbox.addEventListener('change', () => {
       if (checkbox.checked) {
         ExpensePaymentRepository.markPaid(expense.id, occurrenceDate, toISODate(new Date()));

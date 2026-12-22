@@ -244,3 +244,7 @@
 .movement-form__hint:empty { display: none; }
 .grocery-budget-note { margin: 0; font-size: var(--font-size-sm); color: var(--color-text-secondary); }
 .grocery-budget-note--over { color: var(--color-danger); font-weight: var(--font-weight-medium); }
+
+.pv-switch.filter-switch { display: flex; max-width: 32rem; width: 100%; }
+.pv-switch .filter-switch__button { flex: 1; padding-inline: 6px; }
+.pv-checklist + .overview-link, .pv-card__head .overview-link { min-height: var(--control-height); display: inline-flex; align-items: center; }
